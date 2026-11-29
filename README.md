@@ -57,6 +57,12 @@ Or grab `beer-windows-x64.exe` from [Releases](https://github.com/ewasion137/bee
 
 **Homebrew:**
 ```bash
+brew tap ewasion137/beer https://github.com/ewasion137/beer
+brew install ewasion137/beer/beer
+```
+
+Alternative:
+```bash
 brew install ewasion137/tap/beer
 ```
 
