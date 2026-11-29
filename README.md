@@ -61,11 +61,6 @@ brew tap ewasion137/beer https://github.com/ewasion137/beer
 brew install ewasion137/beer/beer
 ```
 
-Alternative:
-```bash
-brew install ewasion137/tap/beer
-```
-
 **Debian / Ubuntu:**
 Download the `.deb` package from [Releases](https://github.com/ewasion137/beer/releases) and install it:
 ```bash
