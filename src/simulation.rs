@@ -133,7 +133,7 @@ impl Simulation {
         }
 
         self.simulate_fluid(dt, step_scale, n, dr, inner_bot, inner_h);
-        self.compute_surface(n, inner_bot);
+        self.compute_surface(n, inner_bot, inner_h);
         self.spawn_bubbles(dt, step_scale, n, dr, inner_h);
         self.update_bubbles(dt, step_scale, n, inner_bot);
         self.update_drops(dt, step_scale, n, inner_bot);
@@ -237,8 +237,8 @@ impl Simulation {
         }
     }
 
-    fn compute_surface(&mut self, n: usize, inner_bot: f32) {
-        let base = inner_bot - self.level * inner_bot;
+    fn compute_surface(&mut self, n: usize, inner_bot: f32, inner_h: f32) {
+        let base = inner_bot - self.level * inner_h;
         for i in 0..n {
             let l = self.fluid.fluid_h[if i > 0 { i - 1 } else { i }];
             let r = self.fluid.fluid_h[if i < n - 1 { i + 1 } else { i }];

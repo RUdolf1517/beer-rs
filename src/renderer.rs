@@ -159,10 +159,12 @@ impl Renderer {
 
                 let mut lc: [Option<Color>; 3] = [None, None, None];
                 let mut lw: [f32; 3] = [0.0; 3];
+                let mut lt: [u8; 3] = [0; 3];
                 let mut ln = 0;
 
                 if a > 0.06 {
                     lc[ln] = Some(Color::new(-1, -1, -1));
+                    lt[ln] = 0;
                     lw[ln] = a;
                     ln += 1;
                 }
@@ -171,20 +173,22 @@ impl Renderer {
                         ((y0 + 0.5 - sim.fluid.ftop[i]) / foam_th).clamp(0.0, 1.0)
                     } else { 0.0 };
                     lc[ln] = Some(dr.foam_hi.lerp(dr.foam_lo, fd));
+                    lt[ln] = 1;
                     lw[ln] = f;
                     ln += 1;
                 }
                 if b > 0.06 {
-                    let d = ((y0 + 0.5 - sim.fluid.surf[i]) / inner_h as f32).clamp(0.0, 1.0);
+                    let d = ((y0 + 0.5 - sim.fluid.surf[i]) / inner_h).clamp(0.0, 1.0);
                     lc[ln] = Some(dr.beer_hi.lerp(dr.beer_lo, d));
+                    lt[ln] = 2;
                     lw[ln] = b;
                     ln += 1;
                 }
 
                 if ln == 0 { continue; }
 
-                let top = lc[ln - 1].unwrap();
-                let bot = lc[0].unwrap();
+                let top = lc[0].unwrap();
+                let bot = lc[ln - 1].unwrap();
                 let frac = lw[ln - 1];
                 let lvl = if ln == 1 { 8 } else { (frac * 8.0 + 0.5) as usize };
                 let lvl = lvl.min(8);
@@ -193,8 +197,8 @@ impl Renderer {
                     self.set_cell(i, y, bot, top, &CAVA_BLOCKS[lvl], cols);
                 } else {
                     let use_bot = ln == 1 || lvl >= 8;
-                    let solid = if use_bot { top } else { bot };
-                    let is_foam = if use_bot { ln == 1 } else { false };
+                    let solid = if use_bot { bot } else { top };
+                    let is_foam = if use_bot { lt[ln - 1] == 1 } else { lt[0] == 1 };
                     let mut gl = " ";
                     let mut fg = Color::new(-1, -1, -1);
 
