@@ -1,0 +1,15 @@
+[package]
+name = "beer"
+version = "0.1.0"
+edition = "2021"
+description = "iBeer from 2008, rebuilt in pure Rust for your terminal"
+license = "GPL-3.0-or-later"
+homepage = "https://github.com/RUdolf1517/beer-rs"
+
+[dependencies]
+crossterm = { version = "0.28", features = ["event-stream"] }
+rand = "0.8"
+
+[profile.release]
+opt-level = 3
+lto = true

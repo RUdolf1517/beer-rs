@@ -1,0 +1,288 @@
+// renderer.rs — Renders simulation state to terminal cells
+
+#![allow(dead_code)]
+
+use crate::types::*;
+use crate::graphics::Cell;
+use crate::simulation::Simulation;
+
+const OCEAN_TOP: usize = 1;
+const BUFFER_SIZE: usize = 4 * 1024 * 1024;
+
+pub struct Renderer {
+    pub grid: [[Cell; MAX_COLS]; MAX_ROWS],
+    pub prev_grid: [[Cell; MAX_COLS]; MAX_ROWS],
+    pub buf: Vec<u8>,
+    pub buf_len: usize,
+}
+
+impl Renderer {
+    pub fn new() -> Self {
+        Self {
+            grid: [[Cell::default_cell(); MAX_COLS]; MAX_ROWS],
+            prev_grid: [[Cell::default_cell(); MAX_COLS]; MAX_ROWS],
+            buf: Vec::with_capacity(BUFFER_SIZE),
+            buf_len: 0,
+        }
+    }
+
+    fn clampi(v: i32) -> i16 {
+        if v < 0 { 0 } else if v > 255 { 255 } else { v as i16 }
+    }
+
+    fn rgb(r: i16, g: i16, b: i16) -> Color {
+        Color::new(Self::clampi(r as i32), Self::clampi(g as i32), Self::clampi(b as i32))
+    }
+
+    fn set_cell(&mut self, x: usize, y: usize, fg: Color, bg: Color, glyph: &str, cols: usize) {
+        if x >= cols || y >= MAX_ROWS { return; }
+        let c = &mut self.grid[y][x];
+        c.fg = fg;
+        c.bg = bg;
+        let bytes = glyph.as_bytes();
+        let n = bytes.len().min(4);
+        c.glyph[..n].copy_from_slice(&bytes[..n]);
+        c.glyph_len = n;
+    }
+
+    fn put_text(&mut self, x: usize, y: usize, fg: Color, bg: Color, s: &str, cols: usize) {
+        let mut cx = x;
+        for ch in s.bytes() {
+            if cx >= cols { return; }
+            let len = if ch < 0x80 { 1 } else if ch < 0xE0 { 2 } else if ch < 0xF0 { 3 } else { 4 };
+            let tmp: Vec<u8> = ch.to_be_bytes()[..len].to_vec();
+            self.set_cell(cx, y, fg, bg, std::str::from_utf8(&tmp).unwrap_or(""), cols);
+            cx += 1;
+        }
+    }
+
+    pub fn render(&mut self, sim: &Simulation, cols: usize, rows: usize) {
+        let n = cols.min(MAX_COLS);
+        let dr = &DRINKS[sim.drink_idx];
+        let inner_bot = 24.0;
+        let ocean_top = OCEAN_TOP;
+        let inner_h = (inner_bot - ocean_top as f32) as usize;
+
+        // Clear grid
+        for y in 0..rows {
+            for x in 0..cols {
+                self.set_cell(x, y, Color::new(-1, -1, -1), Color::new(-1, -1, -1), " ", cols);
+            }
+        }
+
+        // Header row
+        let hdr_fg = Color::new(30, 30, 30);
+        let hdr_bg = Color::new(235, 235, 235);
+        for x in 0..cols {
+            self.set_cell(x, 0, hdr_fg, hdr_bg, " ", cols);
+        }
+        self.put_text(1, 0, hdr_fg, hdr_bg,
+            "[SPACE] Drink | [R] Refill | [1-4] Sort | [Q] Quit", cols);
+
+        // Status
+        let pct = (sim.level * 100.0) as i32;
+        let status = format!("{}: {}%", dr.name, pct);
+        let slen = status.len();
+        if cols > slen + 2 {
+            self.put_text(cols - slen - 1, 0, hdr_fg, hdr_bg, &status, cols);
+        }
+
+        if !sim.is_empty {
+            self.render_liquid(sim, n, dr, cols, rows, ocean_top, inner_h, inner_bot);
+        }
+
+        // Render drops
+        for d in sim.fluid.drops.iter() {
+            if !d.active { continue; }
+            let dx = d.x as usize;
+            let dy = d.y as usize;
+            if dy >= ocean_top && dy < rows && dx < n {
+                if (dy as f32) < sim.fluid.ftop[dx] {
+                    let dc = if d.is_foam { dr.foam_drop_col } else { dr.drop_col };
+                    let dg = if d.is_foam {
+                        if d.vy.abs() > 0.35 { "\u{00b0}" } else { "\u{00b7}" }
+                    } else {
+                        if d.vy.abs() > 0.45 { "o" } else { "\u{2022}" }
+                    };
+                    self.set_cell(dx, dy, dc, Color::new(-1, -1, -1), dg, cols);
+                }
+            }
+        }
+
+        // Pouring stream
+        if sim.pouring {
+            let sx = n / 2;
+            for k in 0..2 {
+                let stop = sim.fluid.surf[(sx + k).min(n - 1)] as usize;
+                for y in ocean_top..stop.min(rows) {
+                    let dg = if (y + sim.frame as usize) & 1 != 0 { "\u{2591}" } else { " " };
+                    self.set_cell(sx + k, y, dr.bubble_col, dr.beer_hi, dg, cols);
+                }
+            }
+        }
+
+        // Empty message
+        if sim.is_empty {
+            self.put_text(n / 2 - 5, ocean_top + inner_h / 2,
+                Color::new(255, 90, 90), Color::new(-1, -1, -1), "EMPTY! [R]", cols);
+        }
+    }
+
+    fn render_liquid(&mut self, sim: &Simulation, n: usize, dr: &Drink,
+                      cols: usize, rows: usize, ocean_top: usize, inner_h: usize, inner_bot: f32) {
+        for i in 0..n {
+            let foam_th = sim.fluid.surf[i] - sim.fluid.ftop[i];
+            for y in ocean_top..rows {
+                let y0 = y as f32;
+                let y1 = y0 + 1.0;
+                let f = self.ov(sim.fluid.ftop[i], sim.fluid.surf[i], y0, y1);
+                let b = self.ov(sim.fluid.surf[i], inner_bot, y0, y1);
+                let a = 1.0 - f - b;
+                let a = if a < 0.0 { 0.0 } else { a };
+
+                if a < 0.06 && f < 0.06 && b < 0.06 { continue; }
+
+                let mut lc: [Option<Color>; 3] = [None, None, None];
+                let mut lw: [f32; 3] = [0.0; 3];
+                let mut ln = 0;
+
+                if a > 0.06 {
+                    lc[ln] = Some(Color::new(-1, -1, -1));
+                    lw[ln] = a;
+                    ln += 1;
+                }
+                if f > 0.06 {
+                    let fd = if foam_th > 0.1 {
+                        ((y0 + 0.5 - sim.fluid.ftop[i]) / foam_th).clamp(0.0, 1.0)
+                    } else { 0.0 };
+                    lc[ln] = Some(dr.foam_hi.lerp(dr.foam_lo, fd));
+                    lw[ln] = f;
+                    ln += 1;
+                }
+                if b > 0.06 {
+                    let d = ((y0 + 0.5 - sim.fluid.surf[i]) / inner_h as f32).clamp(0.0, 1.0);
+                    lc[ln] = Some(dr.beer_hi.lerp(dr.beer_lo, d));
+                    lw[ln] = b;
+                    ln += 1;
+                }
+
+                if ln == 0 { continue; }
+
+                let top = lc[ln - 1].unwrap();
+                let bot = lc[0].unwrap();
+                let frac = lw[ln - 1];
+                let lvl = if ln == 1 { 8 } else { (frac * 8.0 + 0.5) as usize };
+                let lvl = lvl.min(8);
+
+                if ln > 1 && lvl > 0 && lvl < 8 {
+                    self.set_cell(i, y, bot, top, &CAVA_BLOCKS[lvl], cols);
+                } else {
+                    let use_bot = ln == 1 || lvl >= 8;
+                    let solid = if use_bot { top } else { bot };
+                    let is_foam = if use_bot { ln == 1 } else { false };
+                    let mut gl = " ";
+                    let mut fg = Color::new(-1, -1, -1);
+
+                    if is_foam {
+                        let hv = self.hash2(i as u32, y as u32, (sim.frame / 30) as u32) % 7;
+                        if hv == 0 { gl = "\u{00b7}"; }
+                        else if hv == 1 { gl = "\u{00b0}"; }
+                        if gl != " " { fg = solid.shade(-20); }
+                    }
+
+                    // Check bubble map
+                    if y < MAX_ROWS && i < MAX_COLS {
+                        let bm = sim.fluid.bubmap[y][i];
+                        if !bm.is_empty() {
+                            gl = bm;
+                            fg = dr.bubble_col;
+                        }
+                    }
+
+                    if solid.r >= 0 || gl != " " {
+                        self.set_cell(i, y, fg, solid, gl, cols);
+                    }
+                }
+            }
+        }
+    }
+
+    fn ov(&self, a: f32, b: f32, y0: f32, y1: f32) -> f32 {
+        let lo = a.max(y0);
+        let hi = b.min(y1);
+        if hi > lo { hi - lo } else { 0.0 }
+    }
+
+    fn hash2(&self, x: u32, y: u32, t: u32) -> u32 {
+        let h = x.wrapping_mul(374761393) ^ y.wrapping_mul(668265263) ^ t.wrapping_mul(2246822519);
+        let h = h.wrapping_mul(1274126177);
+        h ^ (h >> 13)
+    }
+
+    pub fn to_bytes(&mut self, cols: usize, rows: usize, full_redraw: bool) -> Vec<u8> {
+        self.buf.clear();
+        if full_redraw {
+            self.buf.extend_from_slice(b"\033[2J");
+        }
+
+        let mut lf = Color::new(-2, 0, 0);
+        let mut lb = Color::new(-2, 0, 0);
+        let mut cur_x: i32 = -1;
+        let mut cur_y: i32 = -1;
+
+        for y in 0..rows {
+            for x in 0..cols {
+                let c = &self.grid[y][x];
+                let p = &self.prev_grid[y][x];
+                let same = c.fg == p.fg && c.bg == p.bg && c.glyph[..c.glyph_len] == p.glyph[..p.glyph_len];
+                if !full_redraw && same { continue; }
+
+                let is_space = c.glyph_len == 1 && c.glyph[0] == b' ';
+                let need_fg = !is_space && c.fg != lf;
+                let need_bg = c.bg != lb;
+
+                if cur_y != y as i32 || cur_x != x as i32 || cur_x >= cols as i32 {
+                    let tmp = format!("\033[{};{}H", y + 1, x + 1);
+                    self.buf.extend_from_slice(tmp.as_bytes());
+                }
+
+                if need_fg || need_bg {
+                    if need_fg && need_bg {
+                        let f = if c.fg.r < 0 { "39".to_string() }
+                            else { format!("38;2;{};{};{}", c.fg.r, c.fg.g, c.fg.b) };
+                        let b = if c.bg.r < 0 { "49".to_string() }
+                            else { format!("48;2;{};{};{}", c.bg.r, c.bg.g, c.bg.b) };
+                        self.buf.extend_from_slice(format!("\033[{};{}m", f, b).as_bytes());
+                        lf = c.fg;
+                        lb = c.bg;
+                    } else if need_fg {
+                        if c.fg.r < 0 {
+                            self.buf.extend_from_slice(b"\033[39m");
+                        } else {
+                            self.buf.extend_from_slice(format!("\033[38;2;{};{};{}m", c.fg.r, c.fg.g, c.fg.b).as_bytes());
+                        }
+                        lf = c.fg;
+                    } else {
+                        if c.bg.r < 0 {
+                            self.buf.extend_from_slice(b"\033[49m");
+                        } else {
+                            self.buf.extend_from_slice(format!("\033[48;2;{};{};{}m", c.bg.r, c.bg.g, c.bg.b).as_bytes());
+                        }
+                        lb = c.bg;
+                    }
+                }
+
+                self.buf.extend_from_slice(&c.glyph[..c.glyph_len]);
+                self.prev_grid[y][x] = *c;
+                cur_x = x as i32 + 1;
+                cur_y = y as i32;
+            }
+        }
+
+        if !self.buf.is_empty() {
+            self.buf.extend_from_slice(b"\033[0m");
+        }
+
+        self.buf.clone()
+    }
+}
