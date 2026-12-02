@@ -9,6 +9,7 @@ homepage = "https://github.com/RUdolf1517/beer-rs"
 [dependencies]
 crossterm = { version = "0.28", features = ["event-stream"] }
 rand = "0.8"
+libc = "0.2"
 
 [profile.release]
 opt-level = 3

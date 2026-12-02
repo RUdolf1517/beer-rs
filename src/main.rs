@@ -108,14 +108,19 @@ fn main() -> io::Result<()> {
             }
         }
 
-        // Output
+        // Output frame
         let frame = renderer.to_bytes(cols, rows, need_full);
         need_full = false;
 
-        // Output frame
-        queue!(out, crossterm::cursor::MoveTo(1, 1))?;
-        out.write_all(&frame)?;
-        out.flush()?;
+        // Write raw bytes directly to fd (bypass crossterm stdout wrapper
+        // which can mangle 0x1B escape bytes)
+        let fd = libc::STDOUT_FILENO;
+        let rc = unsafe {
+            libc::write(fd, frame.as_ptr() as *const libc::c_void, frame.len())
+        };
+        if rc < 0 {
+            return Err(io::Error::last_os_error());
+        }
 
         std::thread::sleep(Duration::from_millis(14));
     }
