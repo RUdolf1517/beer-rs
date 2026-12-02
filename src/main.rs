@@ -103,7 +103,8 @@ fn main() -> io::Result<()> {
         // Copy current grid to prev for next frame
         for y in 0..rows {
             for x in 0..cols {
-                renderer.prev_grid[y][x] = renderer.grid[y][x];
+                let idx = renderer.cell_at(x, y);
+                renderer.prev_grid[idx] = renderer.grid[idx];
             }
         }
 

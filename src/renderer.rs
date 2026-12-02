@@ -10,20 +10,32 @@ const OCEAN_TOP: usize = 1;
 const BUFFER_SIZE: usize = 4 * 1024 * 1024;
 
 pub struct Renderer {
-    pub grid: [[Cell; MAX_COLS]; MAX_ROWS],
-    pub prev_grid: [[Cell; MAX_COLS]; MAX_ROWS],
+    pub grid: Vec<Cell>,
+    pub prev_grid: Vec<Cell>,
     pub buf: Vec<u8>,
     pub buf_len: usize,
 }
 
 impl Renderer {
     pub fn new() -> Self {
+        let size = MAX_ROWS * MAX_COLS;
+        let default = Cell::default_cell();
         Self {
-            grid: [[Cell::default_cell(); MAX_COLS]; MAX_ROWS],
-            prev_grid: [[Cell::default_cell(); MAX_COLS]; MAX_ROWS],
+            grid: vec![default; size],
+            prev_grid: vec![default; size],
             buf: Vec::with_capacity(BUFFER_SIZE),
             buf_len: 0,
         }
+    }
+
+    #[inline]
+    pub fn cell_at(&self, x: usize, y: usize) -> usize {
+        y * MAX_COLS + x
+    }
+
+    #[inline]
+    fn cell_at_mut(&mut self, x: usize, y: usize) -> usize {
+        y * MAX_COLS + x
     }
 
     fn clampi(v: i32) -> i16 {
@@ -36,7 +48,8 @@ impl Renderer {
 
     fn set_cell(&mut self, x: usize, y: usize, fg: Color, bg: Color, glyph: &str, cols: usize) {
         if x >= cols || y >= MAX_ROWS { return; }
-        let c = &mut self.grid[y][x];
+        let idx = self.cell_at_mut(x, y);
+        let c = &mut self.grid[idx];
         c.fg = fg;
         c.bg = bg;
         let bytes = glyph.as_bytes();
@@ -232,8 +245,9 @@ impl Renderer {
 
         for y in 0..rows {
             for x in 0..cols {
-                let c = &self.grid[y][x];
-                let p = &self.prev_grid[y][x];
+                let idx = self.cell_at(x, y);
+                let c = self.grid[idx];
+                let p = self.prev_grid[idx];
                 let same = c.fg == p.fg && c.bg == p.bg && c.glyph[..c.glyph_len] == p.glyph[..p.glyph_len];
                 if !full_redraw && same { continue; }
 
@@ -273,7 +287,8 @@ impl Renderer {
                 }
 
                 self.buf.extend_from_slice(&c.glyph[..c.glyph_len]);
-                self.prev_grid[y][x] = *c;
+                let pidx = self.cell_at(x, y);
+                self.prev_grid[pidx] = c;
                 cur_x = x as i32 + 1;
                 cur_y = y as i32;
             }
