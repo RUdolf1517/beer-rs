@@ -72,14 +72,15 @@ impl Renderer {
     pub fn render(&mut self, sim: &Simulation, cols: usize, rows: usize) {
         let n = cols.min(MAX_COLS);
         let dr = &DRINKS[sim.drink_idx];
-        let inner_bot = 24.0;
         let ocean_top = OCEAN_TOP;
-        let inner_h = (inner_bot - ocean_top as f32) as usize;
+        let inner_bot = rows as f32;
+        let inner_h = (rows - ocean_top) as f32;
 
         // Clear grid
         for y in 0..rows {
             for x in 0..cols {
-                self.set_cell(x, y, Color::new(-1, -1, -1), Color::new(-1, -1, -1), " ", cols);
+                let idx = self.cell_at_mut(x, y);
+                self.grid[idx] = Cell::default_cell();
             }
         }
 
@@ -136,13 +137,14 @@ impl Renderer {
 
         // Empty message
         if sim.is_empty {
-            self.put_text(n / 2 - 5, ocean_top + inner_h / 2,
+            let msg_y = ocean_top + (inner_h as usize) / 2;
+            self.put_text(n / 2 - 5, msg_y,
                 Color::new(255, 90, 90), Color::new(-1, -1, -1), "EMPTY! [R]", cols);
         }
     }
 
     fn render_liquid(&mut self, sim: &Simulation, n: usize, dr: &Drink,
-                      cols: usize, rows: usize, ocean_top: usize, inner_h: usize, inner_bot: f32) {
+                      cols: usize, rows: usize, ocean_top: usize, inner_h: f32, inner_bot: f32) {
         for i in 0..n {
             let foam_th = sim.fluid.surf[i] - sim.fluid.ftop[i];
             for y in ocean_top..rows {

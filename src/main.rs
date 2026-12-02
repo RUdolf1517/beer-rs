@@ -95,7 +95,7 @@ fn main() -> io::Result<()> {
         }
 
         // Step simulation
-        sim.step(dt, cols);
+        sim.step(dt, cols, rows);
 
         // Render
         renderer.render(&sim, cols, rows);

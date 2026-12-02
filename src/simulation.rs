@@ -7,6 +7,8 @@ use crate::physics::FluidState;
 use rand::rngs::StdRng;
 use rand::{Rng, SeedableRng};
 
+const OCEAN_TOP: usize = 1;
+
 pub struct Simulation {
     pub level: f32,
     pub target: f32,
@@ -87,11 +89,13 @@ impl Simulation {
         }
     }
 
-    pub fn step(&mut self, dt: f32, cols: usize) {
+    pub fn step(&mut self, dt: f32, cols: usize, rows: usize) {
         self.frame += 1;
         let dr = &DRINKS[self.drink_idx];
         let step_scale = dt * 60.0;
         let n = cols.min(MAX_COLS);
+        let inner_bot = rows as f32;
+        let inner_h = (rows - OCEAN_TOP) as f32;
 
         // Update level
         if self.level < self.target {
@@ -101,8 +105,7 @@ impl Simulation {
                 self.fluid.foam_col[n / 2] += dr.foam_agitate * 8.0 * step_scale;
                 if self.rng.gen_range(0..100) < 40 {
                     let sx = (n as f32 / 2.0) + (self.rng.gen_range(0.0..100.0) / 50.0 - 1.0) * 1.5;
-                    let ocean_bottom = 24.0;
-                    let sy = ocean_bottom - self.level * ocean_bottom;
+                    let sy = inner_bot - self.level * inner_bot;
                     let svx = (self.rng.gen_range(0.0..100.0) / 50.0 - 1.0) * 0.9;
                     let svy = -0.55 - (self.rng.gen_range(0.0..100.0) / 100.0) * 0.65;
                     self.fluid.spawn_drop(sx, sy, svx, svy, self.rng.gen_bool(0.5));
@@ -129,22 +132,21 @@ impl Simulation {
             return;
         }
 
-        self.simulate_fluid(dt, step_scale, n, dr);
-        self.compute_surface(n);
-        self.spawn_bubbles(dt, step_scale, n, dr);
-        self.update_bubbles(dt, step_scale, n);
-        self.update_drops(dt, step_scale, n);
+        self.simulate_fluid(dt, step_scale, n, dr, inner_bot, inner_h);
+        self.compute_surface(n, inner_bot);
+        self.spawn_bubbles(dt, step_scale, n, dr, inner_h);
+        self.update_bubbles(dt, step_scale, n, inner_bot);
+        self.update_drops(dt, step_scale, n, inner_bot);
     }
 
-    fn simulate_fluid(&mut self, _dt: f32, step_scale: f32, n: usize, dr: &Drink) {
+    fn simulate_fluid(&mut self, _dt: f32, step_scale: f32, n: usize, dr: &Drink,
+                      inner_bot: f32, inner_h: f32) {
         let eff_ax = self.ax_lag * dr.accel_gain;
         let eff_ay = self.ay_lag * dr.accel_gain;
         let agitation = (eff_ax.abs() + eff_ay.abs()) * dr.foam_agitate * step_scale;
         let g_base = dr.g_base;
         let g_eff = (dr.g_base - eff_ay * 0.045).clamp(0.10 * g_base, 3.2 * g_base);
-        let eff_depth = (14.0_f32.min(self.level * 24.0 * 0.45)).max(0.8);
-        let inner_h = 24.0;
-        let inner_bot = 24.0;
+        let eff_depth = (14.0_f32.min(self.level * inner_h * 0.45)).max(0.8);
 
         let substeps = (step_scale * 10.0).ceil() as usize;
         let substeps = substeps.max(8).min(32);
@@ -235,8 +237,7 @@ impl Simulation {
         }
     }
 
-    fn compute_surface(&mut self, n: usize) {
-        let inner_bot = 24.0;
+    fn compute_surface(&mut self, n: usize, inner_bot: f32) {
         let base = inner_bot - self.level * inner_bot;
         for i in 0..n {
             let l = self.fluid.fluid_h[if i > 0 { i - 1 } else { i }];
@@ -252,7 +253,7 @@ impl Simulation {
         }
     }
 
-    fn spawn_bubbles(&mut self, _dt: f32, _step_scale: f32, n: usize, dr: &Drink) {
+    fn spawn_bubbles(&mut self, _dt: f32, _step_scale: f32, n: usize, dr: &Drink, inner_bot: f32) {
         if self.level <= 0.05 { return; }
         let spawn_chance = (dr.bubble_rate as f32
             + ((self.ax_lag.abs() + self.ay_lag.abs()) * 3.5).clamp(0.0, 65.0)) as u32;
@@ -262,7 +263,7 @@ impl Simulation {
                 if b.active { continue; }
                 b.active = true;
                 b.x = SITE_FRAC[self.rng.gen_range(0..N_SITES) as usize] * n as f32;
-                b.y = 24.0 - 0.3;
+                b.y = inner_bot - 0.3;
                 b.vy = (0.04 + self.rng.gen_range(0.0..45.0) / 1000.0) * dr.bubble_speed;
                 b.phase = self.rng.gen_range(0.0..62.8);
                 break;
@@ -270,11 +271,10 @@ impl Simulation {
         }
     }
 
-    fn update_bubbles(&mut self, _dt: f32, step_scale: f32, n: usize) {
+    fn update_bubbles(&mut self, _dt: f32, step_scale: f32, n: usize, inner_bot: f32) {
         let g_base = DRINKS[self.drink_idx].g_base;
         let g_eff = DRINKS[self.drink_idx].g_base - self.ay_lag * 0.045;
         let g_ratio = g_eff / g_base;
-        let inner_bot = 24.0;
         let ocean_top = 1;
 
         for b in self.fluid.bubbles.iter_mut() {
@@ -302,8 +302,7 @@ impl Simulation {
         }
     }
 
-    fn update_drops(&mut self, _dt: f32, step_scale: f32, n: usize) {
-        let _inner_bot = 24.0;
+    fn update_drops(&mut self, _dt: f32, step_scale: f32, n: usize, _inner_bot: f32) {
         let ocean_top = 1;
         for d in self.fluid.drops.iter_mut() {
             if !d.active { continue; }
