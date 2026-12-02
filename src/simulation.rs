@@ -34,7 +34,7 @@ pub struct Simulation {
 
 impl Simulation {
     pub fn new() -> Self {
-        Self {
+        let mut sim = Self {
             level: 0.72,
             target: 0.72,
             pouring: true,
@@ -55,6 +55,15 @@ impl Simulation {
             key_ax: 0.0,
             key_ay: 0.0,
             rng: StdRng::seed_from_u64(42),
+        };
+        // Add initial wave perturbation so the simulation isn't completely flat
+        sim.add_initial_waves();
+        sim
+    }
+
+    fn add_initial_waves(&mut self) {
+        for i in 0..MAX_COLS {
+            self.fluid.fluid_h[i] = (self.rng.gen::<f32>() - 0.5) * 0.1;
         }
     }
 
@@ -148,6 +157,9 @@ impl Simulation {
         let g_eff = (dr.g_base - eff_ay * 0.045).clamp(0.10 * g_base, 3.2 * g_base);
         let eff_depth = (14.0_f32.min(self.level * inner_h * 0.45)).max(0.8);
 
+        // Continuous wave agitation from horizontal movement
+        let _wave_agitate = eff_ax.sin() * 0.002 * step_scale;
+
         let substeps = (step_scale * 10.0).ceil() as usize;
         let substeps = substeps.max(8).min(32);
         let dt_sub = step_scale / substeps as f32;
@@ -207,6 +219,15 @@ impl Simulation {
         let h_lim = inner_h * 0.55;
         for i in 0..n {
             self.fluid.fluid_h[i] = (self.fluid.fluid_h[i] - mean_h).clamp(-h_lim, h_lim);
+        }
+
+        // Continuous wave agitation from horizontal acceleration
+        // Drives waves even when the terminal is still
+        let ambient_wave = 0.005 * step_scale;
+        let wave_drive = eff_ax * 0.005 * step_scale + ambient_wave;
+        for i in 0..n {
+            let wave = (i as f32 * 0.3 + self.frame as f32 * 0.5).sin() * wave_drive;
+            self.fluid.fluid_h[i] += wave;
         }
 
         // Foam advection
