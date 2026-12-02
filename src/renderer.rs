@@ -60,11 +60,9 @@ impl Renderer {
 
     fn put_text(&mut self, x: usize, y: usize, fg: Color, bg: Color, s: &str, cols: usize) {
         let mut cx = x;
-        for ch in s.bytes() {
+        for ch in s.chars() {
             if cx >= cols { return; }
-            let len = if ch < 0x80 { 1 } else if ch < 0xE0 { 2 } else if ch < 0xF0 { 3 } else { 4 };
-            let tmp: Vec<u8> = ch.to_be_bytes()[..len].to_vec();
-            self.set_cell(cx, y, fg, bg, std::str::from_utf8(&tmp).unwrap_or(""), cols);
+            self.set_cell(cx, y, fg, bg, &ch.to_string(), cols);
             cx += 1;
         }
     }
