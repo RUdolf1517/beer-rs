@@ -1,4 +1,4 @@
-// main.rs — beer.rs entry point
+// main.rs — beer.rs. Only libc::write for output, crossterm only for input/size.
 
 mod types;
 mod graphics;
@@ -7,29 +7,23 @@ mod simulation;
 mod renderer;
 mod input;
 
-use crossterm::event::{DisableMouseCapture, EnableMouseCapture};
-use crossterm::terminal::{
-    disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen,
-};
-use crossterm::{execute};
-use std::io::{self, Write};
 use std::time::Duration;
 
 use simulation::Simulation;
 use renderer::Renderer;
 use input::InputHandler;
 
-fn main() -> io::Result<()> {
-    let stdout = io::stdout();
-    let mut out = stdout.lock();
+fn write_raw(data: &[u8]) {
+    unsafe {
+        libc::write(libc::STDOUT_FILENO, data.as_ptr() as *const libc::c_void, data.len());
+    }
+}
 
-    // Setup terminal
-    enable_raw_mode()?;
-    execute!(out, EnterAlternateScreen, EnableMouseCapture)?;
-
-    // Print clear and hide cursor
-    write!(out, "\033[?1049h\033[2J\033[?25l")?;
-    out.flush()?;
+fn main() {
+    // Setup: raw mode + alt screen via crossterm (only for terminal config, not output)
+    crossterm::terminal::enable_raw_mode().ok();
+    // Manually enter alt screen and clear via libc::write
+    write_raw(b"\x1b[?1049h\x1b[2J\x1b[?25l\x1b[H");
 
     let mut sim = Simulation::new();
     let mut renderer = Renderer::new();
@@ -38,9 +32,8 @@ fn main() -> io::Result<()> {
     let mut last_time = std::time::Instant::now();
     let mut need_full = true;
 
-    // Get initial terminal size
-    let term_size = get_term_size();
-    let (mut cols, mut rows) = term_size.unwrap_or((80, 24));
+    let term_size = crossterm::terminal::size().unwrap_or((80, 24));
+    let (mut cols, mut rows) = term_size;
 
     loop {
         let now = std::time::Instant::now();
@@ -48,11 +41,9 @@ fn main() -> io::Result<()> {
         last_time = now;
         let dt = dt.max(0.002).min(0.05);
 
-        // Poll input
         input.poll(Duration::from_millis(1));
 
-        // Check terminal size
-        if let Ok(new_size) = get_term_size() {
+        if let Ok(new_size) = crossterm::terminal::size() {
             let (nc, nr) = new_size;
             if nc != cols || nr != rows {
                 cols = nc;
@@ -69,7 +60,6 @@ fn main() -> io::Result<()> {
             continue;
         }
 
-        // Apply input to simulation
         let v_alpha = 1.0 - (-dt * 45.0).exp();
         sim.filt_vx += v_alpha * (input.mouse_dx / dt.max(0.15) - sim.filt_vx);
         sim.filt_vy += v_alpha * (input.mouse_dy / dt.max(0.15) - sim.filt_vy);
@@ -81,7 +71,6 @@ fn main() -> io::Result<()> {
         input.key_ax *= (-dt * 12.0).exp();
         input.key_ay *= (-dt * 12.0).exp();
 
-        // Process input commands
         if input.quit { break; }
 
         if let Some(cmd) = input.drink_cmd.take() {
@@ -94,13 +83,9 @@ fn main() -> io::Result<()> {
             }
         }
 
-        // Step simulation
         sim.step(dt, cols, rows);
-
-        // Render
         renderer.render(&sim, cols, rows);
 
-        // Copy current grid to prev for next frame
         for y in 0..rows {
             for x in 0..cols {
                 let idx = renderer.cell_at(x, y);
@@ -108,31 +93,14 @@ fn main() -> io::Result<()> {
             }
         }
 
-        // Output frame
         let frame = renderer.to_bytes(cols, rows, need_full);
         need_full = false;
-
-        // Write raw bytes directly to fd (bypass crossterm stdout wrapper
-        // which can mangle 0x1B escape bytes)
-        let fd = libc::STDOUT_FILENO;
-        let rc = unsafe {
-            libc::write(fd, frame.as_ptr() as *const libc::c_void, frame.len())
-        };
-        if rc < 0 {
-            return Err(io::Error::last_os_error());
-        }
+        write_raw(&frame);
 
         std::thread::sleep(Duration::from_millis(14));
     }
 
     // Cleanup
-    write!(out, "\033[?1049l\033[?25h\033[0m\n")?;
-    disable_raw_mode()?;
-    execute!(out, LeaveAlternateScreen, DisableMouseCapture)?;
-
-    Ok(())
-}
-
-fn get_term_size() -> Result<(u16, u16), io::Error> {
-    crossterm::terminal::size()
+    write_raw(b"\x1b[?25h\x1b[0m\n\x1b[?1049l");
+    crossterm::terminal::disable_raw_mode().ok();
 }

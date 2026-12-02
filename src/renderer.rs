@@ -239,7 +239,7 @@ impl Renderer {
     pub fn to_bytes(&mut self, cols: usize, rows: usize, full_redraw: bool) -> Vec<u8> {
         self.buf.clear();
         if full_redraw {
-            self.buf.extend_from_slice(b"\033[2J");
+            self.buf.extend_from_slice(b"\x1b[2J");
         }
 
         let mut lf = Color::new(-2, 0, 0);
@@ -260,31 +260,71 @@ impl Renderer {
                 let need_bg = c.bg != lb;
 
                 if cur_y != y as i32 || cur_x != x as i32 || cur_x >= cols as i32 {
-                    let tmp = format!("\033[{};{}H", y + 1, x + 1);
-                    self.buf.extend_from_slice(tmp.as_bytes());
+                    // \x1b[y;xH
+                    self.buf.push(0x1b);
+                    self.buf.push(b'[');
+                    self.buf.extend_from_slice(itoa::Buffer::new().format(y + 1).as_bytes());
+                    self.buf.push(b';');
+                    self.buf.extend_from_slice(itoa::Buffer::new().format(x + 1).as_bytes());
+                    self.buf.push(b'H');
                 }
 
                 if need_fg || need_bg {
                     if need_fg && need_bg {
-                        let f = if c.fg.r < 0 { "39".to_string() }
-                            else { format!("38;2;{};{};{}", c.fg.r, c.fg.g, c.fg.b) };
-                        let b = if c.bg.r < 0 { "49".to_string() }
-                            else { format!("48;2;{};{};{}", c.bg.r, c.bg.g, c.bg.b) };
-                        self.buf.extend_from_slice(format!("\033[{};{}m", f, b).as_bytes());
+                        self.buf.push(0x1b);
+                        self.buf.push(b'[');
+                        if c.fg.r < 0 {
+                            self.buf.extend_from_slice(b"39");
+                        } else {
+                            self.buf.extend_from_slice(b"38;2;");
+                            self.buf.extend_from_slice(itoa::Buffer::new().format(c.fg.r as i32).as_bytes());
+                            self.buf.push(b';');
+                            self.buf.extend_from_slice(itoa::Buffer::new().format(c.fg.g as i32).as_bytes());
+                            self.buf.push(b';');
+                            self.buf.extend_from_slice(itoa::Buffer::new().format(c.fg.b as i32).as_bytes());
+                        }
+                        self.buf.push(b';');
+                        if c.bg.r < 0 {
+                            self.buf.extend_from_slice(b"49");
+                        } else {
+                            self.buf.extend_from_slice(b"48;2;");
+                            self.buf.extend_from_slice(itoa::Buffer::new().format(c.bg.r as i32).as_bytes());
+                            self.buf.push(b';');
+                            self.buf.extend_from_slice(itoa::Buffer::new().format(c.bg.g as i32).as_bytes());
+                            self.buf.push(b';');
+                            self.buf.extend_from_slice(itoa::Buffer::new().format(c.bg.b as i32).as_bytes());
+                        }
+                        self.buf.push(b'm');
                         lf = c.fg;
                         lb = c.bg;
                     } else if need_fg {
+                        self.buf.push(0x1b);
+                        self.buf.push(b'[');
                         if c.fg.r < 0 {
-                            self.buf.extend_from_slice(b"\033[39m");
+                            self.buf.extend_from_slice(b"39m");
                         } else {
-                            self.buf.extend_from_slice(format!("\033[38;2;{};{};{}m", c.fg.r, c.fg.g, c.fg.b).as_bytes());
+                            self.buf.extend_from_slice(b"38;2;");
+                            self.buf.extend_from_slice(itoa::Buffer::new().format(c.fg.r as i32).as_bytes());
+                            self.buf.push(b';');
+                            self.buf.extend_from_slice(itoa::Buffer::new().format(c.fg.g as i32).as_bytes());
+                            self.buf.push(b';');
+                            self.buf.extend_from_slice(itoa::Buffer::new().format(c.fg.b as i32).as_bytes());
+                            self.buf.push(b'm');
                         }
                         lf = c.fg;
                     } else {
+                        self.buf.push(0x1b);
+                        self.buf.push(b'[');
                         if c.bg.r < 0 {
-                            self.buf.extend_from_slice(b"\033[49m");
+                            self.buf.extend_from_slice(b"49m");
                         } else {
-                            self.buf.extend_from_slice(format!("\033[48;2;{};{};{}m", c.bg.r, c.bg.g, c.bg.b).as_bytes());
+                            self.buf.extend_from_slice(b"48;2;");
+                            self.buf.extend_from_slice(itoa::Buffer::new().format(c.bg.r as i32).as_bytes());
+                            self.buf.push(b';');
+                            self.buf.extend_from_slice(itoa::Buffer::new().format(c.bg.g as i32).as_bytes());
+                            self.buf.push(b';');
+                            self.buf.extend_from_slice(itoa::Buffer::new().format(c.bg.b as i32).as_bytes());
+                            self.buf.push(b'm');
                         }
                         lb = c.bg;
                     }
@@ -299,7 +339,9 @@ impl Renderer {
         }
 
         if !self.buf.is_empty() {
-            self.buf.extend_from_slice(b"\033[0m");
+            self.buf.push(0x1b);
+            self.buf.push(b'[');
+            self.buf.extend_from_slice(b"0m");
         }
 
         self.buf.clone()
