@@ -87,7 +87,7 @@ impl Renderer {
             self.set_cell(x, 0, hdr_fg, hdr_bg, " ", cols);
         }
         self.put_text(1, 0, hdr_fg, hdr_bg,
-            "[SPACE] Drink | [R] Refill | [1-4] Sort | [Q] Quit", cols);
+            "[SPACE] Drink | [R] Refill | [1-4] Sort | [Q] Quit | [LMB] Shake | [RMB] Move", cols);
 
         // Status
         let pct = (sim.level * 100.0).round() as i32;

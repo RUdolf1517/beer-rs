@@ -10,7 +10,7 @@ Pour a pint, throw your terminal window around and watch it splash. Works on mac
 
 - **Pure Rust:** Zero C dependencies, fully rewritten from the original C version
 - **Wave physics:** Splashes and realistic(ish) fluid dynamics
-- **Cross-platform input:** Mouse tracking and keyboard input via crossterm
+- **Cross-platform input:** Mouse tracking and keyboard controls
 - **Smooth rendering:** 8-level sub-pixel blocks, 24-bit TrueColor gradients and diff-based frame updates
 
 ## Drinks
@@ -32,7 +32,11 @@ Switch anytime with `1` - `4` or `Tab`:
 | `R` | Refill |
 | `1` - `4` / `Tab` | Switch drink |
 | `Arrow keys` | Push liquid |
+| Left mouse drag | Shake |
+| Right mouse drag | Move a supported terminal window |
 | `Q` / `Esc` | Quit |
+
+Right-drag moves floating windows on Hyprland, Sway, and i3. On Windows, right-drag and Alt+left-drag move the terminal when it is neither maximized nor fullscreen. On macOS and other Unix desktops, moving the terminal frame affects the liquid if the terminal reports its window position.
 
 ## Build from source
 

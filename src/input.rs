@@ -30,6 +30,8 @@ pub struct InputHandler {
     pub left_down: bool,
     pub right_down: bool,
     #[cfg(unix)]
+    pub right_press: u32,
+    #[cfg(unix)]
     pub window_position: Option<(i32, i32)>,
     #[cfg(unix)]
     sequence: Vec<u8>,
@@ -162,7 +164,12 @@ impl InputHandler {
                             let pressed = end == b'M';
                             match button & 3 {
                                 0 => self.left_down = pressed,
-                                2 => self.right_down = pressed,
+                                2 => {
+                                    if pressed && !self.right_down {
+                                        self.right_press = self.right_press.wrapping_add(1);
+                                    }
+                                    self.right_down = pressed;
+                                }
                                 3 => {
                                     self.left_down = false;
                                     self.right_down = false;
@@ -172,6 +179,10 @@ impl InputHandler {
                         }
                     }
                 }
+            } else if end == b'O' && parameters.is_empty() {
+                self.left_down = false;
+                self.right_down = false;
+                self.pointer = None;
             } else if end == b't' {
                 if let Some((3, x, y)) = numbers(parameters) {
                     self.window_position = Some((x, y));
