@@ -39,7 +39,9 @@ impl FrameClock {
             return 0;
         };
         let period = STEP.as_nanos();
-        self.next = now + STEP - Duration::from_nanos((late.as_nanos() % period) as u64);
+        let until_next = STEP - Duration::from_nanos((late.as_nanos() % period) as u64);
+        // Keep the new deadline distinct from now even on coarse Instant clocks.
+        self.next = now + until_next.max(Duration::from_micros(1));
         (1 + late.as_nanos() / period).min(MAX_CATCH_UP) as usize
     }
 }
