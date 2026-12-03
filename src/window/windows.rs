@@ -13,8 +13,9 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, VIRTUAL_KEY, VK_LBUTTON, VK_MENU, VK_RBUTTON,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GetAncestor, GetCursorPos, GetForegroundWindow, GetWindowRect, IsWindow, IsWindowVisible,
-    IsZoomed, SetWindowPos, GA_ROOT, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER,
+    GetAncestor, GetCursorPos, GetForegroundWindow, GetWindowRect, IsIconic, IsWindow,
+    IsWindowVisible, IsZoomed, SetWindowPos, GA_ROOT, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE,
+    SWP_NOSIZE, SWP_NOZORDER,
 };
 
 use super::{NativeSample, Point};
@@ -54,6 +55,8 @@ impl Drop for OutputMode {
 pub(super) struct Backend {
     target: HWND,
     drag: Option<Drag>,
+    focused: bool,
+    focus_change: Option<bool>,
 }
 
 struct Drag {
@@ -71,10 +74,21 @@ impl Backend {
             // A pseudoconsole has no visible HWND of its own.
             foreground_root()
         };
-        Self { target, drag: None }
+        Self {
+            target,
+            drag: None,
+            focused: target == foreground_root(),
+            focus_change: None,
+        }
     }
 
     pub(super) fn sample(&mut self) -> Option<NativeSample> {
+        let focused = !self.target.is_null() && foreground_root() == self.target;
+        if focused != self.focused {
+            self.focused = focused;
+            self.focus_change = Some(focused);
+        }
+
         let Some(rect) = self.rect() else {
             self.drag = None;
             return None;
@@ -90,7 +104,7 @@ impl Backend {
             position,
             cursor: None,
         };
-        if foreground_root() != self.target {
+        if !focused {
             self.drag = None;
             return Some(sample);
         }
@@ -156,10 +170,15 @@ impl Backend {
         Some(sample)
     }
 
+    pub(super) fn take_focus_change(&mut self) -> Option<bool> {
+        self.focus_change.take()
+    }
+
     fn rect(&self) -> Option<RECT> {
         let mut rect = RECT::default();
         (!self.target.is_null()
             && unsafe { IsWindow(self.target) } != 0
+            && unsafe { IsIconic(self.target) } == 0
             && unsafe { GetWindowRect(self.target, &mut rect) } != 0)
             .then_some(rect)
     }
@@ -197,83 +216,4 @@ fn fullscreen_or_maximized(window: HWND, rect: &RECT) -> bool {
         && rect.top <= info.rcMonitor.top
         && rect.right >= info.rcMonitor.right
         && rect.bottom >= info.rcMonitor.bottom
-}
-
-pub struct FrameWriter {
-    pending: Option<std::sync::mpsc::Sender<Vec<u8>>>,
-    completed: std::sync::mpsc::Receiver<(Vec<u8>, io::Result<()>)>,
-    buffer: Option<Vec<u8>>,
-    worker: Option<std::thread::JoinHandle<()>>,
-}
-
-impl FrameWriter {
-    pub fn new() -> io::Result<Self> {
-        use io::Write;
-        use std::sync::mpsc;
-
-        let (pending, frames) = mpsc::channel::<Vec<u8>>();
-        let (replies, completed) = mpsc::channel();
-        let worker = std::thread::Builder::new()
-            .name("beer-output".into())
-            .spawn(move || {
-                while let Ok(frame) = frames.recv() {
-                    let mut output = io::stdout().lock();
-                    let result = output.write_all(&frame).and_then(|()| output.flush());
-                    if replies.send((frame, result)).is_err() {
-                        break;
-                    }
-                }
-            })?;
-        Ok(Self {
-            pending: Some(pending),
-            completed,
-            buffer: Some(Vec::new()),
-            worker: Some(worker),
-        })
-    }
-
-    pub fn ready(&mut self, renderer: &mut crate::renderer::Renderer) -> io::Result<bool> {
-        use std::sync::mpsc::TryRecvError;
-
-        if self.buffer.is_some() {
-            return Ok(true);
-        }
-        match self.completed.try_recv() {
-            Ok((buffer, result)) => {
-                result?;
-                renderer.frame_presented();
-                self.buffer = Some(buffer);
-                Ok(true)
-            }
-            Err(TryRecvError::Empty) => Ok(false),
-            Err(TryRecvError::Disconnected) => Err(writer_closed()),
-        }
-    }
-
-    pub fn present(&mut self, frame: &[u8]) -> io::Result<()> {
-        let mut buffer = self.buffer.take().expect("frame writer is ready");
-        buffer.clear();
-        buffer.extend_from_slice(frame);
-        self.pending
-            .as_ref()
-            .unwrap()
-            .send(buffer)
-            .map_err(|_| writer_closed())
-    }
-}
-
-impl Drop for FrameWriter {
-    fn drop(&mut self) {
-        drop(self.pending.take());
-        if let Some(worker) = self.worker.take() {
-            let _ = worker.join();
-        }
-    }
-}
-
-fn writer_closed() -> io::Error {
-    io::Error::new(
-        io::ErrorKind::BrokenPipe,
-        "terminal frame writer disconnected",
-    )
 }

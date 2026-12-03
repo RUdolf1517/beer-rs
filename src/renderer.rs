@@ -175,6 +175,10 @@ impl Renderer {
             let across = (x as f32 + 0.5) / cols as f32;
             let reflection = (1.0 - 2.8 * (across - 0.32).abs()).max(0.0);
             let edge_shadow = (2.0 * across - 1.0).abs();
+            let glass_glint = (1.0 - 17.0 * (across - 0.20).abs()).max(0.0);
+            let tangent =
+                sim.fluid.surf[(x + 1).min(cols - 1)] - sim.fluid.surf[x.saturating_sub(1)];
+            let rim_light = 12.0 + (-tangent * 4.0).clamp(-4.0, 9.0);
 
             for y in first_row..rows {
                 let top = y as f32;
@@ -183,9 +187,10 @@ impl Renderer {
                 let body = drink
                     .beer_hi
                     .lerp(drink.beer_lo, depth * (1.35 - 0.35 * depth));
-                let shine = 15.0 * reflection * reflection * (1.0 - 0.7 * depth);
-                let rim = 9.0 * (1.0 - 0.7 * (top - surface).abs()).max(0.0);
-                let shadow = 7.0 * edge_shadow * edge_shadow;
+                let shine =
+                    (17.0 * reflection * reflection + 7.0 * glass_glint) * (1.0 - 0.75 * depth);
+                let rim = rim_light * (1.0 - 0.75 * (top - surface).abs()).max(0.0);
+                let shadow = 10.0 * edge_shadow * edge_shadow;
                 let beer = body.shade((shine + rim - shadow) as i16);
 
                 if top >= surface {
@@ -201,6 +206,14 @@ impl Renderer {
                     .foam_hi
                     .lerp(drink.foam_lo, foam_depth)
                     .shade((5.0 * reflection - 5.0 * edge_shadow) as i16);
+
+                if air > 0.06 && foam_amount > 0.06 && beer_amount > 0.06 {
+                    let covered = foam_amount + beer_amount;
+                    let level = (covered * 8.0).round() as usize;
+                    let color = beer.lerp(foam, foam_amount / covered);
+                    self.set_cell(x, y, color, Color::DEFAULT, CAVA_BLOCKS[level], cols);
+                    continue;
+                }
 
                 let lower_is_beer = beer_amount > 0.06;
                 let (lower, frac) = if lower_is_beer {
@@ -224,12 +237,14 @@ impl Renderer {
                 } else if lower_is_beer && (upper == lower || level == 8) {
                     self.liquid_cell(x, y, beer, drink, sim, cols);
                 } else if upper != Color::DEFAULT || level == 8 {
-                    let grain = match Self::hash2(x as u32, y as u32, sim.frame / 40) % 11 {
+                    let texture = Self::hash2(x as u32, y as u32, 0);
+                    let grain = match texture % 13 {
                         0 | 1 => "·",
-                        2 => "°",
+                        2 if foam_depth > 0.25 => "°",
                         _ => " ",
                     };
-                    self.set_cell(x, y, foam.shade(-24), foam, grain, cols);
+                    let foam = foam.shade((texture % 5) as i16 - 2);
+                    self.set_cell(x, y, foam.shade(-27), foam, grain, cols);
                 }
             }
         }
@@ -248,7 +263,12 @@ impl Renderer {
         let (ink, glyph) = if bubble.is_empty() {
             (Color::DEFAULT, " ")
         } else {
-            (drink.bubble_col, bubble)
+            let glint = match bubble {
+                "o" => 0.40,
+                "°" => 0.25,
+                _ => 0.10,
+            };
+            (drink.bubble_col.lerp(drink.foam_hi, glint), bubble)
         };
         self.set_cell(x, y, ink, beer, glyph, cols);
     }

@@ -1,3 +1,4 @@
+mod frame_output;
 mod graphics;
 mod input;
 mod physics;
@@ -6,19 +7,45 @@ mod simulation;
 mod types;
 mod window;
 
-use std::time::Duration;
+use std::io::{self, IsTerminal, Write};
+use std::time::{Duration, Instant};
 
+use crossterm::{cursor, execute, terminal};
+use frame_output::FrameWriter;
 use input::{Command, InputHandler};
 use renderer::Renderer;
 use simulation::Simulation;
+use types::{MAX_COLS, MAX_ROWS};
 
+const STEP: Duration = Duration::from_nanos(16_666_667);
+const MAX_CATCH_UP: u128 = 4;
 #[cfg(unix)]
-use std::io::Write;
-use std::io::{self, IsTerminal};
+const TERMINAL_RESET: &[u8] = b"\x1b[?1004l\x1b[?1006l\x1b[?1002l\x1b[0m\x1b[?25h\x1b[?1049l";
+#[cfg(windows)]
+const TERMINAL_RESET: &[u8] = b"\x1b[0m\x1b[?25h\x1b[?1049l";
 
-use crossterm::{cursor, execute, style, terminal};
+struct FrameClock {
+    next: Instant,
+}
+
+impl FrameClock {
+    fn wait(&self) -> Duration {
+        let remaining = self.next.saturating_duration_since(Instant::now());
+        Duration::from_millis(remaining.as_nanos().div_ceil(1_000_000) as u64)
+    }
+
+    fn steps(&mut self, now: Instant) -> usize {
+        let Some(late) = now.checked_duration_since(self.next) else {
+            return 0;
+        };
+        let period = STEP.as_nanos();
+        self.next = now + STEP - Duration::from_nanos((late.as_nanos() % period) as u64);
+        (1 + late.as_nanos() / period).min(MAX_CATCH_UP) as usize
+    }
+}
 
 struct TerminalSession {
+    output: Option<FrameWriter>,
     #[cfg(windows)]
     _output_mode: window::windows::OutputMode,
 }
@@ -31,7 +58,8 @@ impl TerminalSession {
         #[cfg(windows)]
         let output_mode = window::windows::OutputMode::enable()?;
         terminal::enable_raw_mode()?;
-        let session = Self {
+        let mut session = Self {
+            output: None,
             #[cfg(windows)]
             _output_mode: output_mode,
         };
@@ -44,25 +72,28 @@ impl TerminalSession {
         }
         #[cfg(windows)]
         execute!(io::stdout(), crossterm::event::EnableMouseCapture)?;
+        session.output = Some(FrameWriter::new(TERMINAL_RESET)?);
         Ok(session)
     }
 }
 
 impl Drop for TerminalSession {
     fn drop(&mut self) {
-        #[cfg(unix)]
-        {
-            let _ = io::stdout().write_all(b"\x1b[?1004l\x1b[?1006l\x1b[?1002l");
-        }
         #[cfg(windows)]
-        let _ = execute!(io::stdout(), crossterm::event::DisableMouseCapture);
-        let _ = execute!(
-            io::stdout(),
-            style::ResetColor,
-            cursor::Show,
-            terminal::LeaveAlternateScreen
-        );
+        {
+            use crossterm::Command as _;
+            let _ = crossterm::event::DisableMouseCapture.execute_winapi();
+        }
         let _ = terminal::disable_raw_mode();
+
+        if let Some(output) = self.output.take() {
+            drop(output);
+        } else {
+            let mut output = io::stdout().lock();
+            let _ = output
+                .write_all(TERMINAL_RESET)
+                .and_then(|()| output.flush());
+        }
     }
 }
 
@@ -85,83 +116,116 @@ fn main() -> io::Result<()> {
         stop
     };
 
-    let _terminal = TerminalSession::enter()?;
-    #[cfg(unix)]
-    let mut output = io::stdout().lock();
-    #[cfg(windows)]
-    let mut output = window::windows::FrameWriter::new()?;
+    let mut session = TerminalSession::enter()?;
+    let output = session
+        .output
+        .as_mut()
+        .expect("terminal session has a writer");
     let mut sim = Simulation::new();
     let mut renderer = Renderer::new();
     let mut input = InputHandler::default();
     let mut window = window::WindowMotion::new();
 
-    let mut last_time = std::time::Instant::now();
+    let mut clock = FrameClock {
+        next: Instant::now(),
+    };
     let mut need_full = true;
-
-    let term_size = crossterm::terminal::size().unwrap_or((80, 24));
-    let (mut cols, mut rows) = term_size;
+    let mut stalled_since = None;
+    let mut visible = true;
+    let (mut cols, mut rows) = (80, 24);
+    #[cfg(windows)]
+    let initial_size = terminal::size().ok();
 
     loop {
         #[cfg(unix)]
         if stop.load(std::sync::atomic::Ordering::Relaxed) {
             return Ok(());
         }
-        let now = std::time::Instant::now();
-        let dt = (now - last_time).as_secs_f32();
-        last_time = now;
-        let dt = dt.clamp(0.002, 0.05);
-
-        input.poll(Duration::from_millis(1))?;
-
-        if let Ok(new_size) = crossterm::terminal::size() {
-            let (nc, nr) = new_size;
-            if nc != cols || nr != rows {
-                cols = nc;
-                rows = nr;
-                need_full = true;
-            }
+        input.poll(clock.wait())?;
+        if input.commands.contains(&Command::Quit) {
+            return Ok(());
         }
 
-        let cols = (cols as usize).min(511);
-        let rows = (rows as usize).min(199);
-
-        for command in input.commands.drain(..) {
-            if command == Command::Quit {
-                return Ok(());
-            }
-            sim.apply(command, cols);
-        }
-
-        let motion = window.update(
-            &mut input,
-            #[cfg(unix)]
-            &mut output,
-        )?;
-        if cols <= 8 || rows <= 5 {
-            std::thread::sleep(Duration::from_millis(20));
+        let now = Instant::now();
+        let steps = clock.steps(now);
+        if steps == 0 {
             continue;
         }
 
-        sim.drive(dt, motion);
-        sim.step(dt, cols, rows);
+        if let Some(focused) = input.focus.take() {
+            window.reset_tracking();
+            sim.reset_drive();
+            need_full |= focused;
+        }
+
+        let output_ready = output.ready(&mut renderer)?;
+        #[cfg(unix)]
+        let size = terminal::size().ok();
         #[cfg(windows)]
-        if !output.ready(&mut renderer)? {
-            std::thread::sleep(Duration::from_millis(14));
+        let size = output.size().or(initial_size);
+        if let Some((width, height)) = size {
+            let nc = usize::from(width).min(MAX_COLS - 1);
+            let nr = usize::from(height).min(MAX_ROWS - 1);
+            let usable = nc > 8 && nr > 5;
+            if usable {
+                need_full |= !visible || (nc, nr) != (cols, rows);
+                (cols, rows) = (nc, nr);
+            }
+            visible = usable;
+        }
+
+        let ((dx, dy), window_focus) = window.update(&mut input);
+        if let Some(focused) = window_focus {
+            sim.reset_drive();
+            need_full |= focused;
+        }
+
+        sim.resize(cols, rows);
+        for command in input.commands.drain(..) {
+            sim.apply(command, cols);
+        }
+
+        let motion = (dx / steps as f32, dy / steps as f32);
+        for _ in 0..steps {
+            sim.drive(STEP.as_secs_f32(), motion);
+            sim.step(STEP.as_secs_f32(), cols, rows);
+        }
+
+        if !output_ready {
+            stalled_since.get_or_insert(now);
+            continue;
+        }
+        need_full |= stalled_since
+            .take()
+            .is_some_and(|start| now.duration_since(start) >= Duration::from_millis(100));
+        if !visible {
+            #[cfg(windows)]
+            output.present(None, false)?;
             continue;
         }
 
         renderer.render(&sim, cols, rows);
         let frame = renderer.to_bytes(cols, rows, need_full);
-        #[cfg(unix)]
-        {
-            output.write_all(frame)?;
-            output.flush()?;
-            renderer.frame_presented();
-        }
-        #[cfg(windows)]
-        output.present(frame)?;
+        output.present(Some(frame), window.take_position_query())?;
         need_full = false;
+    }
+}
 
-        std::thread::sleep(Duration::from_millis(14));
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn frame_clock_keeps_its_schedule_and_bounds_catch_up() {
+        let start = Instant::now();
+        let mut clock = FrameClock { next: start };
+        assert_eq!(clock.steps(start), 1);
+        assert_eq!(clock.steps(start + STEP / 2), 0);
+        assert_eq!(clock.steps(start + STEP * 3), 3);
+        assert_eq!(
+            clock.steps(start + Duration::from_secs(1)),
+            MAX_CATCH_UP as usize
+        );
+        assert_eq!(clock.steps(start + Duration::from_secs(1)), 0);
     }
 }

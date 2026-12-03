@@ -62,7 +62,7 @@ The source build produces `target/release/beer` (`beer.exe` on Windows). Run it 
 | Hold and drag with the right mouse button | Move a supported terminal window |
 | `Q`, `Esc`, or `Ctrl+C` | Quit |
 
-A terminal with UTF-8 and 24-bit color displays the full gradients, textured foam, and sub-cell waves.
+A terminal with UTF-8 and 24-bit color displays the full gradients, textured foam, and sub-cell waves. Irish beer has fine bubbles that rise through the middle and drift down along the glass. The simulation keeps going when the terminal pauses drawing and redraws when focus returns.
 
 - **Linux** uses compositor IPC to track and move floating windows on Hyprland, Sway, and i3.
 - **Windows** tracks the terminal window through Win32. Right-drag or Alt+left-drag can move a windowed terminal.

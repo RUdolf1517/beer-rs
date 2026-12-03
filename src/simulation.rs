@@ -24,7 +24,7 @@ pub struct Simulation {
     ay_s1: f32,
     filt_vx: f32,
     filt_vy: f32,
-    prev_cols: usize,
+    size: Option<(usize, usize)>,
     key_ax: f32,
     key_ay: f32,
     rng: SmallRng,
@@ -48,7 +48,7 @@ impl Simulation {
             ay_s1: 0.0,
             filt_vx: 0.0,
             filt_vy: 0.0,
-            prev_cols: 0,
+            size: None,
             key_ax: 0.0,
             key_ay: 0.0,
             rng: SmallRng::from_entropy(),
@@ -75,8 +75,8 @@ impl Simulation {
             Command::Select(index) => self.switch_drink(index, cols),
             Command::Next => self.switch_drink((self.drink_idx + 1) % DRINKS.len(), cols),
             Command::Push(x, y) => {
-                self.key_ax += x as f32;
-                self.key_ay += y as f32;
+                self.key_ax = (self.key_ax + x as f32).clamp(-45.0, 45.0);
+                self.key_ay = (self.key_ay + y as f32).clamp(-45.0, 45.0);
             }
         }
     }
@@ -91,11 +91,57 @@ impl Simulation {
         }
     }
 
+    pub fn reset_drive(&mut self) {
+        self.filt_vx = 0.0;
+        self.filt_vy = 0.0;
+        self.key_ax = 0.0;
+        self.key_ay = 0.0;
+    }
+
+    pub fn resize(&mut self, cols: usize, rows: usize) {
+        let Some((old_cols, old_rows)) = self.size.replace((cols, rows)) else {
+            return;
+        };
+        if (cols, rows) == (old_cols, old_rows) {
+            return;
+        }
+
+        let x_scale = cols as f32 / old_cols as f32;
+        let y_scale = (rows - OCEAN_TOP) as f32 / (old_rows - OCEAN_TOP) as f32;
+        if cols != old_cols {
+            let heights = self.fluid.fluid_h;
+            let velocities = self.fluid.fluid_u;
+            let foam = self.fluid.foam_col;
+            for x in 0..cols {
+                let center = (x as f32 + 0.5) / x_scale - 0.5;
+                self.fluid.fluid_h[x] = interpolate(&heights[..old_cols], center);
+                self.fluid.foam_col[x] = interpolate(&foam[..old_cols], center);
+                self.fluid.fluid_u[x] = interpolate(&velocities[..=old_cols], x as f32 / x_scale);
+            }
+            self.fluid.fluid_u[cols] = 0.0;
+        }
+        for height in &mut self.fluid.fluid_h[..cols] {
+            *height *= y_scale;
+        }
+
+        let scale_y = |y: f32| OCEAN_TOP as f32 + (y - OCEAN_TOP as f32) * y_scale;
+        for bubble in self.fluid.bubbles.iter_mut().filter(|bubble| bubble.active) {
+            bubble.x *= x_scale;
+            bubble.y = scale_y(bubble.y);
+        }
+        for drop in self.fluid.drops.iter_mut().filter(|drop| drop.active) {
+            drop.x *= x_scale;
+            drop.y = scale_y(drop.y);
+        }
+    }
+
     pub fn drive(&mut self, dt: f32, motion: (f32, f32)) {
         let scale = (dt * 60.0).max(0.15);
         let velocity_alpha = 1.0 - (-dt * 45.0).exp();
-        let delta_vx = velocity_alpha * (motion.0 / scale - self.filt_vx);
-        let delta_vy = velocity_alpha * (motion.1 / scale - self.filt_vy);
+        let target_vx = (motion.0 / scale).clamp(-64.0, 64.0);
+        let target_vy = (motion.1 / scale).clamp(-64.0, 64.0);
+        let delta_vx = velocity_alpha * (target_vx - self.filt_vx);
+        let delta_vy = velocity_alpha * (target_vy - self.filt_vy);
         self.filt_vx += delta_vx;
         self.filt_vy += delta_vy;
 
@@ -119,14 +165,6 @@ impl Simulation {
         let n = cols.min(MAX_COLS);
         let inner_bot = rows as f32;
         let inner_h = (rows - OCEAN_TOP) as f32;
-
-        if self.prev_cols > 0 && n > self.prev_cols {
-            self.fluid.fluid_h[self.prev_cols..n].fill(0.0);
-            self.fluid.fluid_u[self.prev_cols..=n].fill(0.0);
-            let edge_foam = self.fluid.foam_col[self.prev_cols - 1];
-            self.fluid.foam_col[self.prev_cols..n].fill(edge_foam);
-        }
-        self.prev_cols = n;
 
         // Update level
         if self.level < self.target {
@@ -156,16 +194,20 @@ impl Simulation {
             self.pouring = false;
         }
 
-        self.is_empty = self.level <= 0.002 && !self.pouring;
-        if self.is_empty {
+        let empty = self.level <= 0.002 && !self.pouring;
+        if empty {
             self.level = 0.0;
             self.vert_off = 0.0;
             self.vert_vel = 0.0;
-            self.fluid.reset(0.0);
+            if !self.is_empty {
+                self.fluid.reset(0.0);
+            }
+            self.is_empty = true;
             self.fluid.surf[..n].fill(inner_bot);
             self.fluid.ftop[..n].fill(inner_bot);
             return;
         }
+        self.is_empty = false;
 
         let eff_ax = self.ax_lag * dr.accel_gain;
         let eff_ay = self.ay_lag * dr.accel_gain;
@@ -284,7 +326,9 @@ impl Simulation {
             let l = self.fluid.fluid_h[if i > 0 { i - 1 } else { i }];
             let r = self.fluid.fluid_h[if i < n - 1 { i + 1 } else { i }];
             let sm = (l + self.fluid.fluid_h[i] * 2.0 + r) * 0.25;
-            self.fluid.surf[i] = base + self.vert_off - sm;
+            let edge = (2.0 * (i as f32 + 0.5) / n as f32 - 1.0).abs();
+            let meniscus = 0.35 * edge.powi(8);
+            self.fluid.surf[i] = base + self.vert_off - sm - meniscus;
             if self.fluid.surf[i] > inner_bot {
                 self.fluid.surf[i] = inner_bot;
             }
@@ -303,8 +347,16 @@ impl Simulation {
             for b in self.fluid.bubbles.iter_mut() {
                 if b.active { continue; }
                 b.active = true;
-                b.x = SITE_FRAC[self.rng.gen_range(0..N_SITES) as usize] * n as f32;
-                b.y = inner_bot - 0.3;
+                let site = SITE_FRAC[self.rng.gen_range(0..N_SITES)];
+                let spread = self.rng.gen_range(-0.012..0.012);
+                b.x = ((site + spread) * n as f32).clamp(0.5, n as f32 - 0.5);
+                let surface = self.fluid.surf[b.x as usize];
+                b.y = if dr.fine_bubbles && !(0.14..=0.86).contains(&site) {
+                    // A stout's side currents carry some fine bubbles down from the head.
+                    surface + (inner_bot - surface) * self.rng.gen_range(0.2..0.7)
+                } else {
+                    inner_bot - 0.3
+                };
                 b.vy = (0.04 + self.rng.gen_range(0.0..45.0) / 1000.0) * dr.bubble_speed;
                 b.phase = self.rng.gen_range(0.0..62.8);
                 break;
@@ -324,13 +376,20 @@ impl Simulation {
             let u_loc = 0.5 * (self.fluid.fluid_u[ci] + self.fluid.fluid_u[ci + 1]);
             b.x += u_loc * 0.12 * step_scale;
             b.x = b.x.clamp(0.5, n as f32 - 0.5);
-            b.y -= b.vy * g_ratio.clamp(0.25, 2.2) * step_scale;
+            let edge = (2.0 * b.x / n as f32 - 1.0).abs();
+            let side_current = ((edge - 0.65) / 0.35).max(0.0);
+            let circulation = if dr.fine_bubbles { 0.025 - 0.16 * side_current.powi(2) } else { 0.0 };
+            b.y -= (b.vy * g_ratio.clamp(0.25, 2.2) + circulation) * step_scale;
             b.vy = (b.vy * (1.0 + 0.012 * step_scale)).min(0.50 * dr.bubble_speed);
             b.phase += 0.15 * step_scale;
 
             if b.y < self.fluid.surf[ci] + 0.3 {
                 b.active = false;
-                self.fluid.foam_col[ci] += 0.012;
+                self.fluid.foam_col[ci] += if dr.fine_bubbles { 0.008 } else { 0.018 };
+                continue;
+            }
+            if b.y >= inner_bot {
+                b.active = false;
                 continue;
             }
 
@@ -376,9 +435,53 @@ impl Simulation {
     }
 }
 
+fn interpolate(values: &[f32], index: f32) -> f32 {
+    let edge = values.len() - 1;
+    let index = index.clamp(0.0, edge as f32);
+    let left = index as usize;
+    let right = (left + 1).min(edge);
+    values[left] + (values[right] - values[left]) * (index - left as f32)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn resize_preserves_wave_shape_and_particle_positions() {
+        let mut sim = Simulation::new();
+        sim.resize(40, 24);
+        for (x, height) in sim.fluid.fluid_h[..40].iter_mut().enumerate() {
+            *height = x as f32 / 10.0;
+        }
+        sim.fluid.bubbles[0].active = true;
+        sim.fluid.bubbles[0].x = 20.0;
+        sim.fluid.bubbles[0].y = 15.0;
+        sim.resize(80, 47);
+
+        assert!((sim.fluid.fluid_h[40] - 3.95).abs() < 0.001);
+        assert_eq!(sim.fluid.bubbles[0].x, 40.0);
+        assert_eq!(sim.fluid.bubbles[0].y, 29.0);
+        assert_eq!(sim.fluid.fluid_u[80], 0.0);
+        assert_eq!(sim.level, 0.72);
+    }
+
+    #[test]
+    fn fine_bubbles_descend_near_the_glass_and_rise_in_the_center() {
+        let mut sim = Simulation::new();
+        sim.resize(80, 24);
+        sim.fluid.surf[..80].fill(8.0);
+        for (bubble, x) in sim.fluid.bubbles.iter_mut().zip([2.0, 40.0]) {
+            bubble.active = true;
+            bubble.x = x;
+            bubble.y = 14.0;
+            bubble.vy = 0.03;
+        }
+        sim.update_bubbles(1.0, 80, 24.0, &DRINK_IRISH, 1.0);
+
+        assert!(sim.fluid.bubbles[0].y > 14.0);
+        assert!(sim.fluid.bubbles[1].y < 14.0);
+    }
 
     #[test]
     fn legacy_drink_controls_apply_in_order() {

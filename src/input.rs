@@ -24,6 +24,7 @@ fn key(character: char) -> Option<Command> {
 
 #[derive(Default)]
 pub struct InputHandler {
+    pub focus: Option<bool>,
     pub commands: Vec<Command>,
     pub pointer_delta: (f32, f32),
     pub pointer: Option<(i32, i32)>,
@@ -40,6 +41,18 @@ pub struct InputHandler {
 }
 
 impl InputHandler {
+    fn set_focus(&mut self, focused: bool) {
+        self.focus = Some(focused);
+        self.left_down = false;
+        self.right_down = false;
+        self.pointer = None;
+        self.pointer_delta = (0.0, 0.0);
+        #[cfg(unix)]
+        {
+            self.window_position = None;
+        }
+    }
+
     fn update_pointer(&mut self, position: (i32, i32)) {
         if self.left_down || self.right_down {
             if let Some((x, y)) = self.pointer {
@@ -179,10 +192,8 @@ impl InputHandler {
                         }
                     }
                 }
-            } else if end == b'O' && parameters.is_empty() {
-                self.left_down = false;
-                self.right_down = false;
-                self.pointer = None;
+            } else if matches!(end, b'I' | b'O') && parameters.is_empty() {
+                self.set_focus(end == b'I');
             } else if end == b't' {
                 if let Some((3, x, y)) = numbers(parameters) {
                     self.window_position = Some((x, y));
@@ -235,6 +246,8 @@ impl InputHandler {
                     };
                     self.commands.extend(command);
                 }
+                Event::FocusGained => self.set_focus(true),
+                Event::FocusLost => self.set_focus(false),
                 Event::Mouse(event) => {
                     self.update_pointer((event.column.into(), event.row.into()));
                     match event.kind {
@@ -256,6 +269,20 @@ impl InputHandler {
 mod tests {
     use super::*;
     use std::time::Instant;
+
+    #[test]
+    fn focus_changes_clear_an_incomplete_mouse_gesture() {
+        let mut input = InputHandler::default();
+        let now = Instant::now();
+        input.feed(b"\x1b[<0;4;5M\x1b[<32;9;6M\x1b[O", now);
+        assert_eq!(input.focus.take(), Some(false));
+        assert_eq!(input.pointer_delta, (0.0, 0.0));
+        assert!(!input.left_down);
+        input.feed(b"\x1b[I\x1b[<0;55;40M", now);
+        assert_eq!(input.focus.take(), Some(true));
+        assert!(input.left_down);
+        assert_eq!(input.pointer_delta, (0.0, 0.0));
+    }
 
     #[test]
     fn split_sequences_preserve_commands_and_mouse_state() {

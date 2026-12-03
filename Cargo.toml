@@ -1,6 +1,6 @@
 [package]
 name = "beer"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2021"
 description = "iBeer from 2008, rebuilt in pure Rust for your terminal"
 license = "GPL-3.0-or-later"

@@ -1,6 +1,3 @@
-use std::io;
-#[cfg(unix)]
-use std::io::Write;
 #[cfg(unix)]
 use std::time::{Duration, Instant};
 
@@ -89,11 +86,15 @@ impl WindowMotion {
         }
     }
 
-    pub fn update(
-        &mut self,
-        input: &mut InputHandler,
-        #[cfg(unix)] output: &mut impl Write,
-    ) -> io::Result<(f32, f32)> {
+    pub fn reset_tracking(&mut self) {
+        self.history = MotionHistory::default();
+        #[cfg(unix)]
+        {
+            self.reports = TerminalReports::default();
+        }
+    }
+
+    pub fn update(&mut self, input: &mut InputHandler) -> ((f32, f32), Option<bool>) {
         let terminal_delta = std::mem::take(&mut input.pointer_delta);
         let terminal_shaking = input.left_down || input.right_down || terminal_delta != (0.0, 0.0);
 
@@ -117,21 +118,37 @@ impl WindowMotion {
         #[cfg(not(any(target_os = "linux", windows)))]
         let (native, cursor): (Option<Point>, Option<Point>) = (None, None);
 
+        #[cfg(windows)]
+        let focus = self.backend.take_focus_change();
         #[cfg(unix)]
-        let terminal =
-            self.reports
-                .update(input.window_position.take(), native.is_some(), output)?;
+        let focus = None;
+        if focus.is_some() {
+            self.history = MotionHistory::default();
+        }
+
+        #[cfg(unix)]
+        let terminal = self
+            .reports
+            .update(input.window_position.take(), native.is_some());
         #[cfg(windows)]
         let terminal = None;
 
         let use_terminal_pointer = terminal_shaking && (cfg!(unix) || native.is_none());
-        Ok(self.history.update(
+        let motion = self.history.update(
             native
                 .map(|point| (true, point))
                 .or_else(|| terminal.map(|point| (false, point))),
             cursor,
             use_terminal_pointer.then_some(terminal_delta),
-        ))
+        );
+        (motion, focus)
+    }
+
+    pub fn take_position_query(&mut self) -> bool {
+        #[cfg(unix)]
+        return self.reports.take_query();
+        #[cfg(windows)]
+        false
     }
 }
 
@@ -140,32 +157,39 @@ impl WindowMotion {
 struct TerminalReports {
     last_position: Option<(Point, Instant)>,
     next_query: Option<Instant>,
+    native: bool,
 }
 
 #[cfg(unix)]
 impl TerminalReports {
-    fn update(
-        &mut self,
-        report: Option<Point>,
-        native: bool,
-        output: &mut impl Write,
-    ) -> io::Result<Option<Point>> {
+    fn update(&mut self, report: Option<Point>, native: bool) -> Option<Point> {
         let now = Instant::now();
+        self.native = native;
         if let Some(position) = report {
             self.last_position = Some((position, now));
         }
-        let position = self.last_position.and_then(|(position, at)| {
-            (now.duration_since(at) < Duration::from_secs(1)).then_some(position)
-        });
+        if self
+            .last_position
+            .is_some_and(|(_, at)| now.duration_since(at) >= Duration::from_secs(1))
+        {
+            self.last_position = None;
+        }
+        self.last_position.map(|(position, _)| position)
+    }
 
-        if !native && self.next_query.is_none_or(|next| now >= next) {
-            output.write_all(b"\x1b[13t")?;
-            output.flush()?;
-            let interval = if position.is_some() { 60 } else { 350 };
-            self.next_query = Some(now + Duration::from_millis(interval));
+    fn take_query(&mut self) -> bool {
+        let now = Instant::now();
+        if self.native || self.next_query.is_some_and(|next| now < next) {
+            return false;
         }
 
-        Ok(position)
+        let interval = if self.last_position.is_some() {
+            60
+        } else {
+            350
+        };
+        self.next_query = Some(now + Duration::from_millis(interval));
+        true
     }
 }
 
