@@ -1,28 +1,34 @@
-# 🍻 beer-rs
+# beer-rs
 
-iBeer from 2008, rebuilt in pure Rust for your terminal. Nothing else but BEER.
+Pour a pint in your terminal. Pick one of four drinks and watch the liquid, foam, and bubbles respond as you drink, refill, or shake the glass. beer-rs is a Rust port of [ewasion137/beer](https://github.com/ewasion137/beer), inspired by iBeer.
 
-https://github.com/RUdolf1517/beer-rs
+## Install
 
-Pour a pint, throw your terminal window around and watch it splash. Works on macOS, Linux, and Windows.
+### Homebrew on macOS and Linux
 
-## What's inside
+```sh
+brew tap rudolf1517/hb-taps https://github.com/RUdolf1517/hb-taps
+brew install rudolf1517/hb-taps/beer-rs
+beer-rs
+```
 
-- **Pure Rust:** Zero C dependencies, fully rewritten from the original C version
-- **Wave physics:** Splashes and realistic(ish) fluid dynamics
-- **Cross-platform input:** Mouse tracking and keyboard controls
-- **Smooth rendering:** Soft light reflections, textured foam, 8-level sub-pixel waves, and 24-bit TrueColor
+The tap installs `beer-rs` alongside the original `beer` command.
 
-## Drinks
+### Release packages
 
-Switch anytime with `1` - `4` or `Tab`:
+[Releases](https://github.com/RUdolf1517/beer-rs/releases) offer source archives. Tagged builds from this workflow also produce a universal macOS archive, a Linux x86-64 archive and Debian package, and a Windows x86-64 executable. Use the release's `checksums.txt` to verify downloaded binaries.
 
-| Key | Drink | Profile |
-| --- | --- | --- |
-| `1` | **Irish Beer** | Dark stout, thick creamy head, heavy slow waves, fine cascade bubbles |
-| `2` | **German Beer** | Cloudy wheat, massive white foam, bouncy slosh |
-| `3` | **Czech Beer** | Bright gold pilsner, crisp fast waves, heavy splashes |
-| `4` | **Kvass** | Dark rye, coarse fizzy head that settles fast, tons of bubbles |
+### Build from source
+
+Use a recent stable Rust toolchain from [rustup](https://rustup.rs/).
+
+```sh
+git clone https://github.com/RUdolf1517/beer-rs.git
+cd beer-rs
+cargo run --release --locked
+```
+
+The source build produces `target/release/beer` (`beer.exe` on Windows). Run it with `--version` to print the version.
 
 ## Controls
 
@@ -30,35 +36,20 @@ Switch anytime with `1` - `4` or `Tab`:
 | --- | --- |
 | `Space` | Drink |
 | `R` | Refill |
-| `1` - `4` / `Tab` | Switch drink |
-| `Arrow keys` | Push liquid |
-| Left mouse drag | Shake |
-| Right mouse drag | Move a supported terminal window |
-| `Q` / `Esc` | Quit |
+| `1`–`4` or `Tab` | Choose Irish beer, German beer, Czech beer, or kvass |
+| Arrow keys | Push the liquid horizontally or vertically |
+| Hold and drag with the left mouse button | Shake the glass |
+| Hold and drag with the right mouse button | Move a supported terminal window |
+| `Q`, `Esc`, or `Ctrl+C` | Quit |
 
-Right-drag moves floating windows on Hyprland, Sway, and i3. On Windows, right-drag and Alt+left-drag move the terminal when it is neither maximized nor fullscreen. On macOS and other Unix desktops, moving the terminal frame affects the liquid if the terminal reports its window position.
+A terminal with UTF-8 and 24-bit color displays the full gradients, textured foam, and sub-cell waves.
 
-## Install with Homebrew
+- **Linux** uses compositor IPC to track and move floating windows on Hyprland, Sway, and i3.
+- **Windows** tracks the terminal window through Win32. Right-drag or Alt+left-drag can move a windowed terminal.
+- **macOS and other Unix desktops** can drive the simulation from window movement when the terminal reports its position. Mouse shaking and arrow keys work without position reports.
 
-```bash
-brew tap rudolf1517/hb-taps https://github.com/RUdolf1517/hb-taps
-brew install rudolf1517/hb-taps/beer-rs
-beer-rs
-```
+## Development
 
-## Build from source
+Run `cargo test --locked` to check the renderer, controls, simulation, and Unix window protocols. GitHub Actions also builds packages on Linux, macOS, and Windows. To publish a new release, update the version in `Cargo.toml` and `Cargo.lock`, then push the matching `vMAJOR.MINOR.PATCH` tag. The workflow verifies the version before creating the release.
 
-Requires Rust (stable).
-
-```bash
-git clone https://github.com/RUdolf1517/beer-rs
-cd beer-rs
-cargo build --release
-```
-
-Run:
-```bash
-cargo run --release
-# or
-./target/release/beer
-```
+The original C source is kept in [`legacy/`](legacy/). beer-rs is licensed under [GPL-3.0-or-later](LICENSE).

@@ -1,0 +1,131 @@
+name: Build and release
+
+on:
+  push:
+    branches: [main, "codex/**"]
+    tags: ["v[0-9]*"]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            platform: linux
+          - os: macos-latest
+            platform: macos
+          - os: windows-latest
+            platform: windows
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Test with stable Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          cargo +stable test --locked
+
+      - name: Package Linux x86-64
+        if: matrix.platform == 'linux'
+        shell: bash
+        run: |
+          rustup target add --toolchain stable x86_64-unknown-linux-musl
+          cargo +stable build --release --locked --target x86_64-unknown-linux-musl
+          binary=target/x86_64-unknown-linux-musl/release/beer
+          version=$("$binary" --version)
+          version=${version#beer-rs }
+          if [[ $GITHUB_REF == refs/tags/* ]]; then
+            test "v$version" = "$GITHUB_REF_NAME"
+          fi
+
+          mkdir -p dist archive deb/DEBIAN
+          install -m 755 "$binary" archive/beer-rs
+          cp LICENSE README.md archive/
+          tar -czf dist/beer-linux-x86_64.tar.gz -C archive beer-rs LICENSE README.md
+
+          install -Dm755 "$binary" deb/usr/bin/beer-rs
+          install -Dm644 LICENSE deb/usr/share/doc/beer-rs/copyright
+          cat > deb/DEBIAN/control <<CONTROL
+          Package: beer-rs
+          Version: $version
+          Section: utils
+          Priority: optional
+          Architecture: amd64
+          Maintainer: RUdolf1517 <132206435+RUdolf1517@users.noreply.github.com>
+          Description: Terminal beer simulator with fluid physics and window tracking
+          CONTROL
+          dpkg-deb --root-owner-group --build deb "dist/beer-rs_${version}_amd64.deb"
+
+      - name: Package macOS universal
+        if: matrix.platform == 'macos'
+        shell: bash
+        run: |
+          rustup target add --toolchain stable aarch64-apple-darwin x86_64-apple-darwin
+          cargo +stable build --release --locked --target aarch64-apple-darwin
+          cargo +stable build --release --locked --target x86_64-apple-darwin
+          mkdir -p dist archive
+          lipo -create target/aarch64-apple-darwin/release/beer \
+            target/x86_64-apple-darwin/release/beer -output archive/beer-rs
+          lipo -verify_arch arm64 x86_64 archive/beer-rs
+          version=$(archive/beer-rs --version)
+          if [[ $GITHUB_REF == refs/tags/* ]]; then
+            test "beer-rs ${GITHUB_REF_NAME#v}" = "$version"
+          fi
+
+          cp LICENSE README.md archive/
+          tar -czf dist/beer-macos-universal.tar.gz -C archive beer-rs LICENSE README.md
+
+      - name: Package Windows x86-64
+        if: matrix.platform == 'windows'
+        shell: bash
+        run: |
+          rustup target add --toolchain stable x86_64-pc-windows-msvc
+          cargo +stable build --release --locked --target x86_64-pc-windows-msvc
+          binary=target/x86_64-pc-windows-msvc/release/beer.exe
+          version=$("$binary" --version | tr -d '\r')
+          if [[ $GITHUB_REF == refs/tags/* ]]; then
+            test "beer-rs ${GITHUB_REF_NAME#v}" = "$version"
+          fi
+
+          mkdir -p dist
+          cp "$binary" dist/beer-windows-x64.exe
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: beer-rs-${{ matrix.platform }}
+          path: dist/*
+          if-no-files-found: error
+
+  publish:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: beer-rs-*
+          merge-multiple: true
+          path: dist
+
+      - name: Publish the tagged release
+        env:
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+        working-directory: dist
+        run: |
+          version=${GITHUB_REF_NAME#v}
+          sha256sum beer-linux-x86_64.tar.gz "beer-rs_${version}_amd64.deb" \
+            beer-macos-universal.tar.gz beer-windows-x64.exe > checksums.txt
+          gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes \
+            --title "beer-rs $version" ./*
