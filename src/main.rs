@@ -1,15 +1,15 @@
-mod types;
 mod graphics;
-mod physics;
-mod simulation;
-mod renderer;
 mod input;
+mod physics;
+mod renderer;
+mod simulation;
+mod types;
 
 use std::time::Duration;
 
-use simulation::Simulation;
+use input::{Command, InputHandler};
 use renderer::Renderer;
-use input::InputHandler;
+use simulation::Simulation;
 
 use std::io::{self, IsTerminal, Write};
 
@@ -25,12 +25,26 @@ impl TerminalSession {
         terminal::enable_raw_mode()?;
         let session = Self;
         execute!(io::stdout(), terminal::EnterAlternateScreen, cursor::Hide)?;
+        #[cfg(unix)]
+        {
+            let mut output = io::stdout().lock();
+            output.write_all(b"\x1b[?1002h\x1b[?1006h")?;
+            output.flush()?;
+        }
+        #[cfg(windows)]
+        execute!(io::stdout(), crossterm::event::EnableMouseCapture)?;
         Ok(session)
     }
 }
 
 impl Drop for TerminalSession {
     fn drop(&mut self) {
+        #[cfg(unix)]
+        {
+            let _ = io::stdout().write_all(b"\x1b[?1006l\x1b[?1002l");
+        }
+        #[cfg(windows)]
+        let _ = execute!(io::stdout(), crossterm::event::DisableMouseCapture);
         let _ = execute!(
             io::stdout(),
             style::ResetColor,
@@ -46,7 +60,7 @@ fn main() -> io::Result<()> {
     let mut output = io::stdout().lock();
     let mut sim = Simulation::new();
     let mut renderer = Renderer::new();
-    let mut input = InputHandler::new();
+    let mut input = InputHandler::default();
 
     let mut last_time = std::time::Instant::now();
     let mut need_full = true;
@@ -58,9 +72,9 @@ fn main() -> io::Result<()> {
         let now = std::time::Instant::now();
         let dt = (now - last_time).as_secs_f32();
         last_time = now;
-        let dt = dt.max(0.002).min(0.05);
+        let dt = dt.clamp(0.002, 0.05);
 
-        input.poll(Duration::from_millis(1));
+        input.poll(Duration::from_millis(1))?;
 
         if let Ok(new_size) = crossterm::terminal::size() {
             let (nc, nr) = new_size;
@@ -74,34 +88,20 @@ fn main() -> io::Result<()> {
         let cols = (cols as usize).min(511);
         let rows = (rows as usize).min(199);
 
-        if input.quit { break; }
+        for command in input.commands.drain(..) {
+            if command == Command::Quit {
+                return Ok(());
+            }
+            sim.apply(command, cols);
+        }
 
+        let motion = std::mem::take(&mut input.pointer_delta);
         if cols <= 8 || rows <= 5 {
             std::thread::sleep(Duration::from_millis(20));
             continue;
         }
 
-        let v_alpha = 1.0 - (-dt * 45.0).exp();
-        sim.filt_vx += v_alpha * (input.mouse_dx / dt.max(0.15) - sim.filt_vx);
-        sim.filt_vy += v_alpha * (input.mouse_dy / dt.max(0.15) - sim.filt_vy);
-
-        let _raw_ax = (sim.filt_vx - sim.prev_fvx) / dt.max(0.15) + input.key_ax;
-        let _raw_ay = (sim.filt_vy - sim.prev_fvy) / dt.max(0.15) + input.key_ay;
-        sim.prev_fvx = sim.filt_vx;
-        sim.prev_fvy = sim.filt_vy;
-        input.key_ax *= (-dt * 12.0).exp();
-        input.key_ay *= (-dt * 12.0).exp();
-
-        if let Some(cmd) = input.drink_cmd.take() {
-            match cmd {
-                0 => { sim.refill(); }
-                1..=4 => { sim.switch_drink(cmd as usize - 1); }
-                5 => { sim.next_drink(); }
-                6 => { sim.drink(); }
-                _ => {}
-            }
-        }
-
+        sim.drive(dt, motion);
         sim.step(dt, cols, rows);
         renderer.render(&sim, cols, rows);
 
@@ -113,6 +113,4 @@ fn main() -> io::Result<()> {
 
         std::thread::sleep(Duration::from_millis(14));
     }
-
-    Ok(())
 }

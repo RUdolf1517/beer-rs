@@ -90,8 +90,8 @@ impl Renderer {
             "[SPACE] Drink | [R] Refill | [1-4] Sort | [Q] Quit", cols);
 
         // Status
-        let pct = (sim.level * 100.0) as i32;
-        let status = format!("{}: {}%", dr.name, pct);
+        let pct = (sim.level * 100.0).round() as i32;
+        let status = format!("{}: {:3}%", dr.name, pct);
         let slen = status.len();
         if cols > slen + 2 {
             self.put_text(cols - slen - 1, 0, hdr_fg, hdr_bg, &status, cols);
@@ -114,7 +114,7 @@ impl Renderer {
                     } else {
                         if d.vy.abs() > 0.45 { "o" } else { "\u{2022}" }
                     };
-                    self.set_cell(dx, dy, dc, Color::new(-1, -1, -1), dg, cols);
+                    self.set_cell(dx, dy, dc, Color::DEFAULT, dg, cols);
                 }
             }
         }
@@ -135,7 +135,7 @@ impl Renderer {
         if sim.is_empty {
             let msg_y = ocean_top + (inner_h as usize) / 2;
             self.put_text((n / 2).saturating_sub(5), msg_y,
-                Color::new(255, 90, 90), Color::new(-1, -1, -1), "EMPTY! [R]", cols);
+                Color::new(255, 90, 90), Color::DEFAULT, "EMPTY! [R]", cols);
         }
     }
 
@@ -159,7 +159,7 @@ impl Renderer {
                 let mut ln = 0;
 
                 if a > 0.06 {
-                    lc[ln] = Some(Color::new(-1, -1, -1));
+                    lc[ln] = Some(Color::DEFAULT);
                     lt[ln] = 0;
                     lw[ln] = a;
                     ln += 1;
@@ -194,29 +194,25 @@ impl Renderer {
                 } else {
                     let use_bot = ln == 1 || lvl >= 8;
                     let solid = if use_bot { bot } else { top };
+                    if solid.r < 0 { continue; }
                     let is_foam = if use_bot { lt[ln - 1] == 1 } else { lt[0] == 1 };
                     let mut gl = " ";
-                    let mut fg = Color::new(-1, -1, -1);
+                    let mut fg = Color::DEFAULT;
 
                     if is_foam {
                         let hv = self.hash2(i as u32, y as u32, (sim.frame / 30) as u32) % 7;
                         if hv == 0 { gl = "\u{00b7}"; }
                         else if hv == 1 { gl = "\u{00b0}"; }
                         if gl != " " { fg = solid.shade(-20); }
-                    }
-
-                    // Check bubble map
-                    if y < MAX_ROWS && i < MAX_COLS {
-                        let bm = sim.fluid.bubmap[y][i];
-                        if !bm.is_empty() {
-                            gl = bm;
+                    } else {
+                        let bubble = sim.fluid.bubmap[y][i];
+                        if !bubble.is_empty() {
+                            gl = bubble;
                             fg = dr.bubble_col;
                         }
                     }
 
-                    if solid.r >= 0 || gl != " " {
-                        self.set_cell(i, y, fg, solid, gl, cols);
-                    }
+                    self.set_cell(i, y, fg, solid, gl, cols);
                 }
             }
         }
@@ -240,8 +236,8 @@ impl Renderer {
             self.buf.extend_from_slice(b"\x1b[2J");
         }
 
-        let mut lf = Color::new(-2, 0, 0);
-        let mut lb = Color::new(-2, 0, 0);
+        let mut lf = None;
+        let mut lb = None;
         let mut cur_x: i32 = -1;
         let mut cur_y: i32 = -1;
 
@@ -254,8 +250,8 @@ impl Renderer {
                 if !full_redraw && same { continue; }
 
                 let is_space = c.glyph_len == 1 && c.glyph[0] == b' ';
-                let need_fg = !is_space && c.fg != lf;
-                let need_bg = c.bg != lb;
+                let need_fg = !is_space && Some(c.fg) != lf;
+                let need_bg = Some(c.bg) != lb;
 
                 if cur_y != y as i32 || cur_x != x as i32 || cur_x >= cols as i32 {
                     // \x1b[y;xH
@@ -293,8 +289,8 @@ impl Renderer {
                             self.buf.extend_from_slice(itoa::Buffer::new().format(c.bg.b as i32).as_bytes());
                         }
                         self.buf.push(b'm');
-                        lf = c.fg;
-                        lb = c.bg;
+                        lf = Some(c.fg);
+                        lb = Some(c.bg);
                     } else if need_fg {
                         self.buf.push(0x1b);
                         self.buf.push(b'[');
@@ -309,7 +305,7 @@ impl Renderer {
                             self.buf.extend_from_slice(itoa::Buffer::new().format(c.fg.b as i32).as_bytes());
                             self.buf.push(b'm');
                         }
-                        lf = c.fg;
+                        lf = Some(c.fg);
                     } else {
                         self.buf.push(0x1b);
                         self.buf.push(b'[');
@@ -324,7 +320,7 @@ impl Renderer {
                             self.buf.extend_from_slice(itoa::Buffer::new().format(c.bg.b as i32).as_bytes());
                             self.buf.push(b'm');
                         }
-                        lb = c.bg;
+                        lb = Some(c.bg);
                     }
                 }
 
@@ -357,13 +353,17 @@ mod tests {
         let mut renderer = Renderer::new();
         let gray = Color::new(100, 100, 100);
         renderer.set_cell(0, 0, gray, gray, "A", 2);
-        assert!(renderer.to_bytes(2, 1, true).starts_with(b"\x1b[2J"));
+        let full = renderer.to_bytes(2, 1, true);
+        assert!(full.starts_with(b"\x1b[2J"));
+        assert!(!full.contains(&0));
         assert!(!renderer.to_bytes(2, 1, false).is_empty());
         renderer.frame_presented();
         renderer.set_cell(0, 0, gray, gray, "A", 2);
         assert!(renderer.to_bytes(2, 1, false).is_empty());
         renderer.set_cell(0, 0, gray, gray, "B", 2);
         assert!(renderer.to_bytes(2, 1, false).contains(&b'B'));
-        assert!(renderer.to_bytes(2, 1, true).starts_with(b"\x1b[2J"));
+        let full = renderer.to_bytes(2, 1, true);
+        assert!(full.starts_with(b"\x1b[2J"));
+        assert!(!full.contains(&0));
     }
 }

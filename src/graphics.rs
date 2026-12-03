@@ -15,9 +15,9 @@ pub struct Cell {
 impl Cell {
     pub const fn default_cell() -> Self {
         Self {
-            fg: Color::new(-1, -1, -1),
-            bg: Color::new(-1, -1, -1),
-            glyph: [0; 4],
+            fg: Color::DEFAULT,
+            bg: Color::DEFAULT,
+            glyph: [b' ', 0, 0, 0],
             glyph_len: 1,
         }
     }

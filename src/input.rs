@@ -1,136 +1,291 @@
-// input.rs — Direct stdin input after polling for readiness
-
-#![allow(dead_code)]
-
+use std::io;
 use std::time::Duration;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Command {
+    Quit,
+    Drink,
+    Refill,
+    Select(usize),
+    Next,
+    Push(i32, i32),
+}
+
+fn key(character: char) -> Option<Command> {
+    Some(match character {
+        'q' | 'Q' | '\x03' | '\x1b' => Command::Quit,
+        ' ' => Command::Drink,
+        'r' | 'R' => Command::Refill,
+        '1'..='4' => Command::Select(character as usize - '1' as usize),
+        '\t' => Command::Next,
+        _ => return None,
+    })
+}
+
+#[derive(Default)]
 pub struct InputHandler {
-    pub key_ax: f32,
-    pub key_ay: f32,
-    pub mouse_dx: f32,
-    pub mouse_dy: f32,
-    pub prev_mouse_x: i32,
-    pub prev_mouse_y: i32,
-    pub mouse_active: bool,
-    pub quit: bool,
-    pub drink_cmd: Option<u8>,
-    stdin_fd: i32,
-    buf: [u8; 256],
+    pub commands: Vec<Command>,
+    pub pointer_delta: (f32, f32),
+    pub pointer: Option<(i32, i32)>,
+    pub left_down: bool,
+    pub right_down: bool,
+    #[cfg(unix)]
+    pub window_position: Option<(i32, i32)>,
+    #[cfg(unix)]
+    sequence: Vec<u8>,
+    #[cfg(unix)]
+    sequence_at: Option<std::time::Instant>,
 }
 
 impl InputHandler {
-    pub fn new() -> Self {
-        Self {
-            key_ax: 0.0,
-            key_ay: 0.0,
-            mouse_dx: 0.0,
-            mouse_dy: 0.0,
-            prev_mouse_x: 0,
-            prev_mouse_y: 0,
-            mouse_active: false,
-            quit: false,
-            drink_cmd: None,
-            stdin_fd: libc::STDIN_FILENO,
-            buf: [0u8; 256],
-        }
-    }
-
-    pub fn poll(&mut self, timeout: Duration) {
-        let mut fd = libc::pollfd { fd: self.stdin_fd, events: libc::POLLIN, revents: 0 };
-        if unsafe { libc::poll(&mut fd, 1, timeout.as_millis() as i32) } <= 0
-            || fd.revents & libc::POLLIN == 0
-        {
-            return;
-        }
-        let n = unsafe {
-            libc::read(self.stdin_fd, self.buf.as_mut_ptr() as *mut libc::c_void, self.buf.len())
-        };
-        if n <= 0 { return; }
-
-        let len = n as usize;
-        let mut i = 0;
-        while i < len {
-            let b = self.buf[i];
-            i += 1;
-
-            // Handle mouse SGR sequences: \x1b[<btn;col;rowM
-            if b == 0x1b && i + 4 < len && self.buf[i] == b'[' && self.buf[i + 1] == b'<' {
-                let start = i;
-                i += 2;
-                while i < len && self.buf[i] != b'M' && self.buf[i] != b'm' {
-                    i += 1;
-                }
-                if i < len {
-                    let rest = &self.buf[start + 3..i];
-                    let parts: Vec<&[u8]> = rest.split(|&c| c == b';').collect();
-                    if parts.len() >= 3 {
-                        if let (Ok(_btn), Ok(col), Ok(row)) = (
-                            parse_u32(parts[0]),
-                            parse_u32(parts[1]),
-                            parse_u32(parts[2]),
-                        ) {
-                            let mx = col as i32;
-                            let my = row as i32;
-                            self.mouse_dx = (mx - self.prev_mouse_x) as f32;
-                            self.mouse_dy = (my - self.prev_mouse_y) as f32;
-                            self.prev_mouse_x = mx;
-                            self.prev_mouse_y = my;
-                            self.mouse_active = true;
-                        }
-                    }
-                    continue;
-                }
+    fn update_pointer(&mut self, position: (i32, i32)) {
+        if self.left_down || self.right_down {
+            if let Some((x, y)) = self.pointer {
+                self.pointer_delta.0 += position.0.saturating_sub(x) as f32;
+                self.pointer_delta.1 += position.1.saturating_sub(y) as f32;
             }
-
-            // Handle ESC
-            if b == 0x1b {
-                if i + 2 < len && self.buf[i] == b'[' && i + 3 < len {
-                    match self.buf[i + 2] {
-                        b'A' => { self.key_ax -= 14.0; i += 3; continue; }
-                        b'B' => { self.key_ax += 14.0; i += 3; continue; }
-                        b'C' => { self.key_ax += 14.0; i += 3; continue; }
-                        b'D' => { self.key_ax -= 14.0; i += 3; continue; }
-                        _ => {}
-                    }
-                }
-                self.quit = true;
-                continue;
-            }
-
-            self.handle_key(b);
         }
-    }
-
-    fn handle_key(&mut self, b: u8) {
-        match b {
-            b'q' | b'Q' => { self.quit = true; }
-            b'r' | b'R' => { self.drink_cmd = Some(0); }
-            b'1' => { self.drink_cmd = Some(1); }
-            b'2' => { self.drink_cmd = Some(2); }
-            b'3' => { self.drink_cmd = Some(3); }
-            b'4' => { self.drink_cmd = Some(4); }
-            b'\t' => { self.drink_cmd = Some(5); }
-            b' ' => { self.drink_cmd = Some(6); }
-            _ => {}
-        }
-    }
-
-    pub fn reset_mouse(&mut self) {
-        self.mouse_dx = 0.0;
-        self.mouse_dy = 0.0;
-        self.mouse_active = false;
+        self.pointer = Some(position);
     }
 }
 
-fn parse_u32(s: &[u8]) -> Result<u32, ()> {
-    if s.is_empty() { return Err(()); }
-    let mut v = 0u32;
-    for &b in s {
-        if b >= b'0' && b <= b'9' {
-            v = v * 10 + (b - b'0') as u32;
-        } else {
-            return Err(());
+#[cfg(unix)]
+impl InputHandler {
+    const ESCAPE_WAIT: Duration = Duration::from_millis(40);
+
+    pub fn poll(&mut self, timeout: Duration) -> io::Result<()> {
+        let mut fd = libc::pollfd {
+            fd: libc::STDIN_FILENO,
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        let ready = unsafe { libc::poll(&mut fd, 1, timeout.as_millis() as libc::c_int) };
+        if ready < 0 {
+            let error = io::Error::last_os_error();
+            if error.kind() != io::ErrorKind::Interrupted {
+                return Err(error);
+            }
+        }
+        let now = std::time::Instant::now();
+        self.expire_sequence(now);
+
+        if fd.revents & libc::POLLIN != 0 {
+            let mut buffer = [0u8; 1024];
+            let length = unsafe { libc::read(fd.fd, buffer.as_mut_ptr().cast(), buffer.len()) };
+            match length {
+                1.. => self.feed(&buffer[..length as usize], now),
+                0 => self.commands.push(Command::Quit),
+                _ => {
+                    let error = io::Error::last_os_error();
+                    if !matches!(
+                        error.kind(),
+                        io::ErrorKind::Interrupted | io::ErrorKind::WouldBlock
+                    ) {
+                        return Err(error);
+                    }
+                }
+            }
+        } else if fd.revents & (libc::POLLHUP | libc::POLLERR | libc::POLLNVAL) != 0 {
+            self.commands.push(Command::Quit);
+        }
+        Ok(())
+    }
+
+    fn expire_sequence(&mut self, now: std::time::Instant) {
+        if self
+            .sequence_at
+            .is_some_and(|at| now.duration_since(at) >= Self::ESCAPE_WAIT)
+        {
+            if self.sequence == [0x1b] {
+                self.commands.push(Command::Quit);
+            }
+            self.sequence.clear();
+            self.sequence_at = None;
         }
     }
-    Ok(v)
+
+    fn feed(&mut self, bytes: &[u8], now: std::time::Instant) {
+        for &byte in bytes {
+            if byte == 0x1b {
+                if self.sequence == [0x1b] {
+                    self.commands.push(Command::Quit);
+                }
+                self.sequence.clear();
+                self.sequence.push(byte);
+                self.sequence_at = Some(now);
+                continue;
+            }
+
+            match self.sequence.len() {
+                0 => self.commands.extend(key(char::from(byte))),
+                1 if !matches!(byte, b'[' | b'O') => self.sequence.clear(),
+                _ => {
+                    self.sequence.push(byte);
+                    if self.sequence.len() > 2 && (0x40..=0x7e).contains(&byte) {
+                        self.handle_sequence();
+                        self.sequence.clear();
+                    } else if self.sequence.len() > 64 {
+                        self.sequence.clear();
+                    }
+                }
+            }
+            self.sequence_at = (!self.sequence.is_empty()).then_some(now);
+        }
+    }
+
+    fn handle_sequence(&mut self) {
+        let Some((&end, parameters)) = self.sequence[2..].split_last() else {
+            return;
+        };
+        let arrow_parameters = parameters
+            .iter()
+            .all(|byte| byte.is_ascii_digit() || *byte == b';');
+        let arrow = match end {
+            b'A' => Some(Command::Push(0, -14)),
+            b'B' => Some(Command::Push(0, 14)),
+            b'C' => Some(Command::Push(14, 0)),
+            b'D' => Some(Command::Push(-14, 0)),
+            _ => None,
+        };
+        if arrow_parameters && arrow.is_some() {
+            self.commands.extend(arrow);
+        } else if self.sequence[1] == b'[' {
+            if let Some(fields) = parameters.strip_prefix(b"<") {
+                if matches!(end, b'M' | b'm') {
+                    if let Some((button, x, y)) = numbers(fields) {
+                        if (0..=255).contains(&button)
+                            && x > 0
+                            && y > 0
+                            && button & 0b1100_0000 == 0
+                        {
+                            self.update_pointer((x, y));
+                            let pressed = end == b'M';
+                            match button & 3 {
+                                0 => self.left_down = pressed,
+                                2 => self.right_down = pressed,
+                                3 => {
+                                    self.left_down = false;
+                                    self.right_down = false;
+                                }
+                                _ => {}
+                            }
+                        }
+                    }
+                }
+            } else if end == b't' {
+                if let Some((3, x, y)) = numbers(parameters) {
+                    self.window_position = Some((x, y));
+                }
+            }
+        }
+    }
+}
+
+#[cfg(unix)]
+fn numbers(fields: &[u8]) -> Option<(i32, i32, i32)> {
+    let mut fields = std::str::from_utf8(fields).ok()?.split(';');
+    let values = (
+        fields.next()?.parse().ok()?,
+        fields.next()?.parse().ok()?,
+        fields.next()?.parse().ok()?,
+    );
+    fields.next().is_none().then_some(values)
+}
+
+#[cfg(windows)]
+impl InputHandler {
+    pub fn poll(&mut self, timeout: Duration) -> io::Result<()> {
+        use crossterm::event::{
+            self, Event, KeyCode, KeyEventKind, KeyModifiers, MouseButton, MouseEventKind,
+        };
+
+        let mut wait = timeout;
+        for _ in 0..128 {
+            if !event::poll(wait)? {
+                break;
+            }
+            wait = Duration::ZERO;
+            match event::read()? {
+                Event::Key(event) if event.kind != KeyEventKind::Release => {
+                    let command = match event.code {
+                        KeyCode::Char('c' | 'C')
+                            if event.modifiers.contains(KeyModifiers::CONTROL) =>
+                        {
+                            Some(Command::Quit)
+                        }
+                        KeyCode::Char(c) => key(c),
+                        KeyCode::Esc => Some(Command::Quit),
+                        KeyCode::Tab => Some(Command::Next),
+                        KeyCode::Left => Some(Command::Push(-14, 0)),
+                        KeyCode::Right => Some(Command::Push(14, 0)),
+                        KeyCode::Up => Some(Command::Push(0, -14)),
+                        KeyCode::Down => Some(Command::Push(0, 14)),
+                        _ => None,
+                    };
+                    self.commands.extend(command);
+                }
+                Event::Mouse(event) => {
+                    self.update_pointer((event.column.into(), event.row.into()));
+                    match event.kind {
+                        MouseEventKind::Down(MouseButton::Left) => self.left_down = true,
+                        MouseEventKind::Up(MouseButton::Left) => self.left_down = false,
+                        MouseEventKind::Down(MouseButton::Right) => self.right_down = true,
+                        MouseEventKind::Up(MouseButton::Right) => self.right_down = false,
+                        _ => {}
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::time::Instant;
+
+    #[test]
+    fn split_sequences_preserve_commands_and_mouse_state() {
+        let mut input = InputHandler::default();
+        let now = Instant::now();
+        input.feed(b"12\x1b", now);
+        input.feed(b"[D\x1b[<0;10", now + Duration::from_millis(12));
+        input.feed(
+            b";4M\x1b[<32;12;4M\x1b[3;-14;20t\t ",
+            now + Duration::from_millis(24),
+        );
+        assert_eq!(
+            input.commands,
+            [
+                Command::Select(0),
+                Command::Select(1),
+                Command::Push(-14, 0),
+                Command::Next,
+                Command::Drink,
+            ]
+        );
+        assert_eq!(input.pointer, Some((12, 4)));
+        assert!(input.left_down);
+        assert_eq!(input.window_position, Some((-14, 20)));
+        input.feed(
+            b"\x1b[<0;12;4m\x1b[<0;99999999999;4M",
+            now + Duration::from_millis(30),
+        );
+        assert!(!input.left_down);
+        assert_eq!(input.pointer, Some((12, 4)));
+    }
+
+    #[test]
+    fn only_a_bare_escape_expires_as_quit() {
+        let mut input = InputHandler::default();
+        let now = Instant::now();
+        input.feed(b"\x1b[", now);
+        input.expire_sequence(now + InputHandler::ESCAPE_WAIT);
+        assert!(input.commands.is_empty());
+        input.feed(b"\x1b", now);
+        input.expire_sequence(now + InputHandler::ESCAPE_WAIT);
+        assert_eq!(input.commands, [Command::Quit]);
+    }
 }

@@ -10,6 +10,8 @@ pub struct Color {
 }
 
 impl Color {
+    pub const DEFAULT: Self = Self { r: -1, g: -1, b: -1 };
+
     pub const fn new(r: i16, g: i16, b: i16) -> Self {
         let r = if r < 0 { 0 } else if r > 255 { 255 } else { r };
         let g = if g < 0 { 0 } else if g > 255 { 255 } else { g };
