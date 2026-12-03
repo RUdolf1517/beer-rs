@@ -75,7 +75,8 @@ jobs:
           mkdir -p dist archive
           lipo -create target/aarch64-apple-darwin/release/beer \
             target/x86_64-apple-darwin/release/beer -output archive/beer-rs
-          lipo archive/beer-rs -verify_arch arm64 x86_64
+          arches=" $(lipo -archs archive/beer-rs) "
+          [[ $arches == *" arm64 "* && $arches == *" x86_64 "* ]]
           version=$(archive/beer-rs --version)
           if [[ $GITHUB_REF == refs/tags/* ]]; then
             test "beer-rs ${GITHUB_REF_NAME#v}" = "$version"
