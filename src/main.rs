@@ -1,5 +1,3 @@
-// main.rs — beer.rs. Only libc::write for output, crossterm only for input/size.
-
 mod types;
 mod graphics;
 mod physics;
@@ -13,18 +11,39 @@ use simulation::Simulation;
 use renderer::Renderer;
 use input::InputHandler;
 
-fn write_raw(data: &[u8]) {
-    unsafe {
-        libc::write(libc::STDOUT_FILENO, data.as_ptr() as *const libc::c_void, data.len());
+use std::io::{self, IsTerminal, Write};
+
+use crossterm::{cursor, execute, style, terminal};
+
+struct TerminalSession;
+
+impl TerminalSession {
+    fn enter() -> io::Result<Self> {
+        if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
+            return Err(io::Error::other("beer requires a terminal"));
+        }
+        terminal::enable_raw_mode()?;
+        let session = Self;
+        execute!(io::stdout(), terminal::EnterAlternateScreen, cursor::Hide)?;
+        Ok(session)
     }
 }
 
-fn main() {
-    // Setup: raw mode + alt screen via crossterm (only for terminal config, not output)
-    crossterm::terminal::enable_raw_mode().ok();
-    // Manually enter alt screen and clear via libc::write
-    write_raw(b"\x1b[?1049h\x1b[2J\x1b[?25l\x1b[H");
+impl Drop for TerminalSession {
+    fn drop(&mut self) {
+        let _ = execute!(
+            io::stdout(),
+            style::ResetColor,
+            cursor::Show,
+            terminal::LeaveAlternateScreen
+        );
+        let _ = terminal::disable_raw_mode();
+    }
+}
 
+fn main() -> io::Result<()> {
+    let _terminal = TerminalSession::enter()?;
+    let mut output = io::stdout().lock();
     let mut sim = Simulation::new();
     let mut renderer = Renderer::new();
     let mut input = InputHandler::new();
@@ -55,7 +74,9 @@ fn main() {
         let cols = (cols as usize).min(511);
         let rows = (rows as usize).min(199);
 
-        if cols <= 8 || rows <= 4 {
+        if input.quit { break; }
+
+        if cols <= 8 || rows <= 5 {
             std::thread::sleep(Duration::from_millis(20));
             continue;
         }
@@ -71,8 +92,6 @@ fn main() {
         input.key_ax *= (-dt * 12.0).exp();
         input.key_ay *= (-dt * 12.0).exp();
 
-        if input.quit { break; }
-
         if let Some(cmd) = input.drink_cmd.take() {
             match cmd {
                 0 => { sim.refill(); }
@@ -86,21 +105,14 @@ fn main() {
         sim.step(dt, cols, rows);
         renderer.render(&sim, cols, rows);
 
-        for y in 0..rows {
-            for x in 0..cols {
-                let idx = renderer.cell_at(x, y);
-                renderer.prev_grid[idx] = renderer.grid[idx];
-            }
-        }
-
         let frame = renderer.to_bytes(cols, rows, need_full);
+        output.write_all(frame)?;
+        output.flush()?;
+        renderer.frame_presented();
         need_full = false;
-        write_raw(&frame);
 
         std::thread::sleep(Duration::from_millis(14));
     }
 
-    // Cleanup
-    write_raw(b"\x1b[?25h\x1b[0m\n\x1b[?1049l");
-    crossterm::terminal::disable_raw_mode().ok();
+    Ok(())
 }

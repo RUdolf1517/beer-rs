@@ -1,4 +1,4 @@
-// input.rs — Direct stdin input via libc::read with non-blocking
+// input.rs — Direct stdin input after polling for readiness
 
 #![allow(dead_code)]
 
@@ -20,7 +20,7 @@ pub struct InputHandler {
 
 impl InputHandler {
     pub fn new() -> Self {
-        let mut h = Self {
+        Self {
             key_ax: 0.0,
             key_ay: 0.0,
             mouse_dx: 0.0,
@@ -32,22 +32,16 @@ impl InputHandler {
             drink_cmd: None,
             stdin_fd: libc::STDIN_FILENO,
             buf: [0u8; 256],
-        };
-        h.make_nonblocking();
-        h
-    }
-
-    fn make_nonblocking(&mut self) {
-        let flags = unsafe { libc::fcntl(self.stdin_fd, libc::F_GETFL, 0) };
-        if flags >= 0 {
-            unsafe {
-                libc::fcntl(self.stdin_fd, libc::F_SETFL, flags | libc::O_NONBLOCK);
-            }
         }
     }
 
-    pub fn poll(&mut self, _timeout: Duration) {
-        // Non-blocking read — returns -1/EAGAIN if no data
+    pub fn poll(&mut self, timeout: Duration) {
+        let mut fd = libc::pollfd { fd: self.stdin_fd, events: libc::POLLIN, revents: 0 };
+        if unsafe { libc::poll(&mut fd, 1, timeout.as_millis() as i32) } <= 0
+            || fd.revents & libc::POLLIN == 0
+        {
+            return;
+        }
         let n = unsafe {
             libc::read(self.stdin_fd, self.buf.as_mut_ptr() as *mut libc::c_void, self.buf.len())
         };

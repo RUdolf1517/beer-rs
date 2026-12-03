@@ -27,7 +27,7 @@ pub struct FluidState {
     pub ftop: [f32; crate::types::MAX_COLS],
     pub bubbles: [Bubble; crate::types::MAX_BUBBLES],
     pub drops: [Drop; crate::types::MAX_DROPS],
-    pub bubmap: [[&'static str; crate::types::MAX_COLS]; crate::types::MAX_ROWS],
+    pub bubmap: Vec<[&'static str; crate::types::MAX_COLS]>,
 }
 
 impl FluidState {
@@ -40,7 +40,7 @@ impl FluidState {
             ftop: [0.0; crate::types::MAX_COLS],
             bubbles: core::array::from_fn(|_| Bubble::default()),
             drops: core::array::from_fn(|_| Drop::default()),
-            bubmap: core::array::from_fn(|_| core::array::from_fn(|_| "")),
+            bubmap: vec![[""; crate::types::MAX_COLS]; crate::types::MAX_ROWS],
         }
     }
 
@@ -56,11 +56,7 @@ impl FluidState {
         for i in 0..crate::types::MAX_DROPS {
             self.drops[i].active = false;
         }
-        for row in self.bubmap.iter_mut() {
-            for cell in row.iter_mut() {
-                *cell = "";
-            }
-        }
+        self.bubmap.fill([""; crate::types::MAX_COLS]);
     }
 
     pub fn spawn_drop(&mut self, x: f32, y: f32, vx: f32, vy: f32, is_foam: bool) {

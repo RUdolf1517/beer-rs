@@ -10,10 +10,9 @@ const OCEAN_TOP: usize = 1;
 const BUFFER_SIZE: usize = 4 * 1024 * 1024;
 
 pub struct Renderer {
-    pub grid: Vec<Cell>,
-    pub prev_grid: Vec<Cell>,
-    pub buf: Vec<u8>,
-    pub buf_len: usize,
+    grid: Vec<Cell>,
+    prev_grid: Vec<Cell>,
+    buf: Vec<u8>,
 }
 
 impl Renderer {
@@ -24,12 +23,11 @@ impl Renderer {
             grid: vec![default; size],
             prev_grid: vec![default; size],
             buf: Vec::with_capacity(BUFFER_SIZE),
-            buf_len: 0,
         }
     }
 
     #[inline]
-    pub fn cell_at(&self, x: usize, y: usize) -> usize {
+    fn cell_at(&self, x: usize, y: usize) -> usize {
         y * MAX_COLS + x
     }
 
@@ -136,7 +134,7 @@ impl Renderer {
         // Empty message
         if sim.is_empty {
             let msg_y = ocean_top + (inner_h as usize) / 2;
-            self.put_text(n / 2 - 5, msg_y,
+            self.put_text((n / 2).saturating_sub(5), msg_y,
                 Color::new(255, 90, 90), Color::new(-1, -1, -1), "EMPTY! [R]", cols);
         }
     }
@@ -236,7 +234,7 @@ impl Renderer {
         h ^ (h >> 13)
     }
 
-    pub fn to_bytes(&mut self, cols: usize, rows: usize, full_redraw: bool) -> Vec<u8> {
+    pub fn to_bytes(&mut self, cols: usize, rows: usize, full_redraw: bool) -> &[u8] {
         self.buf.clear();
         if full_redraw {
             self.buf.extend_from_slice(b"\x1b[2J");
@@ -331,8 +329,6 @@ impl Renderer {
                 }
 
                 self.buf.extend_from_slice(&c.glyph[..c.glyph_len]);
-                let pidx = self.cell_at(x, y);
-                self.prev_grid[pidx] = c;
                 cur_x = x as i32 + 1;
                 cur_y = y as i32;
             }
@@ -344,6 +340,30 @@ impl Renderer {
             self.buf.extend_from_slice(b"0m");
         }
 
-        self.buf.clone()
+        &self.buf
+    }
+
+    pub fn frame_presented(&mut self) {
+        std::mem::swap(&mut self.grid, &mut self.prev_grid);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn diffs_against_the_last_presented_frame() {
+        let mut renderer = Renderer::new();
+        let gray = Color::new(100, 100, 100);
+        renderer.set_cell(0, 0, gray, gray, "A", 2);
+        assert!(renderer.to_bytes(2, 1, true).starts_with(b"\x1b[2J"));
+        assert!(!renderer.to_bytes(2, 1, false).is_empty());
+        renderer.frame_presented();
+        renderer.set_cell(0, 0, gray, gray, "A", 2);
+        assert!(renderer.to_bytes(2, 1, false).is_empty());
+        renderer.set_cell(0, 0, gray, gray, "B", 2);
+        assert!(renderer.to_bytes(2, 1, false).contains(&b'B'));
+        assert!(renderer.to_bytes(2, 1, true).starts_with(b"\x1b[2J"));
     }
 }
