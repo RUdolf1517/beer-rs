@@ -4,6 +4,26 @@ Pour a pint in your terminal. Pick one of four drinks and watch the liquid, foam
 
 ## Install
 
+### Linux x86-64
+
+```sh
+( installer=$(mktemp) && trap 'rm -f "$installer"' EXIT && curl -fsSL https://raw.githubusercontent.com/RUdolf1517/beer-rs/main/scripts/install.sh -o "$installer" && sh "$installer" )
+```
+
+The installer puts `beer-rs` in `~/.local/bin`. Run `beer-rs` if that directory is on your PATH, or run `~/.local/bin/beer-rs` directly.
+
+### Windows x64
+
+Run this in PowerShell.
+
+```powershell
+& ([ScriptBlock]::Create((Invoke-WebRequest -UseBasicParsing 'https://raw.githubusercontent.com/RUdolf1517/beer-rs/main/scripts/install.ps1').Content))
+```
+
+The installer adds `%LOCALAPPDATA%\Programs\beer-rs` to your user PATH. Run `beer-rs` in the same PowerShell window.
+
+Both installers download the latest GitHub release, verify SHA-256, and install without administrator privileges. Run the same command to update.
+
 ### Homebrew on macOS and Linux
 
 ```sh

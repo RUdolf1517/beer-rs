@@ -100,6 +100,28 @@ jobs:
           mkdir -p dist
           cp "$binary" dist/beer-windows-x64.exe
 
+      - name: Smoke-test Linux installer
+        if: matrix.platform == 'linux'
+        shell: bash
+        run: |
+          test_home=$(mktemp -d)
+          trap 'rm -rf "$test_home"' EXIT
+          HOME="$test_home" sh scripts/install.sh
+          "$test_home/.local/bin/beer-rs" --version
+
+      - name: Smoke-test Windows installer and update
+        if: matrix.platform == 'windows'
+        shell: powershell
+        run: |
+          $env:LOCALAPPDATA = Join-Path $env:RUNNER_TEMP 'beer-rs-installer'
+          $installer = [ScriptBlock]::Create((Get-Content -LiteralPath 'scripts/install.ps1' -Raw))
+          & $installer
+          & $installer
+          $version = beer-rs --version
+          if ($LASTEXITCODE -ne 0 -or $version -notmatch '^beer-rs \S+$') {
+              throw 'The installed beer-rs command is missing or invalid.'
+          }
+
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: beer-rs-${{ matrix.platform }}
