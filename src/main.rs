@@ -67,6 +67,14 @@ impl Drop for TerminalSession {
 }
 
 fn main() -> io::Result<()> {
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == "--version" || arg == "-V")
+    {
+        println!("beer-rs {}", env!("CARGO_PKG_VERSION"));
+        return Ok(());
+    }
+
     #[cfg(unix)]
     let stop = {
         use signal_hook::consts::{SIGINT, SIGTERM};

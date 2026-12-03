@@ -11,7 +11,7 @@ Pour a pint, throw your terminal window around and watch it splash. Works on mac
 - **Pure Rust:** Zero C dependencies, fully rewritten from the original C version
 - **Wave physics:** Splashes and realistic(ish) fluid dynamics
 - **Cross-platform input:** Mouse tracking and keyboard controls
-- **Smooth rendering:** 8-level sub-pixel blocks, 24-bit TrueColor gradients and diff-based frame updates
+- **Smooth rendering:** Soft light reflections, textured foam, 8-level sub-pixel waves, and 24-bit TrueColor
 
 ## Drinks
 
@@ -37,6 +37,14 @@ Switch anytime with `1` - `4` or `Tab`:
 | `Q` / `Esc` | Quit |
 
 Right-drag moves floating windows on Hyprland, Sway, and i3. On Windows, right-drag and Alt+left-drag move the terminal when it is neither maximized nor fullscreen. On macOS and other Unix desktops, moving the terminal frame affects the liquid if the terminal reports its window position.
+
+## Install with Homebrew
+
+```bash
+brew tap rudolf1517/hb-taps https://github.com/RUdolf1517/hb-taps
+brew install rudolf1517/hb-taps/beer-rs
+beer-rs
+```
 
 ## Build from source
 

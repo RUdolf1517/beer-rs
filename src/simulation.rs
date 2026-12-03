@@ -2,7 +2,7 @@
 
 use crate::types::*;
 use crate::physics::FluidState;
-use rand::rngs::StdRng;
+use rand::rngs::SmallRng;
 use rand::{Rng, SeedableRng};
 use crate::input::Command;
 
@@ -27,7 +27,7 @@ pub struct Simulation {
     prev_cols: usize,
     key_ax: f32,
     key_ay: f32,
-    rng: rand::rngs::StdRng,
+    rng: SmallRng,
 }
 
 impl Simulation {
@@ -51,7 +51,7 @@ impl Simulation {
             prev_cols: 0,
             key_ax: 0.0,
             key_ay: 0.0,
-            rng: StdRng::from_entropy(),
+            rng: SmallRng::from_entropy(),
         };
         sim.fluid.reset(DRINKS[sim.drink_idx].foam_init);
         sim

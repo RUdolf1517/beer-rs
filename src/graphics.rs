@@ -1,15 +1,13 @@
 // graphics.rs — Cell representation and rendering
 
-#![allow(dead_code)]
-
 use crate::types::Color;
 
 #[derive(Debug, Clone, Copy)]
 pub struct Cell {
     pub fg: Color,
     pub bg: Color,
-    pub glyph: [u8; 4],
-    pub glyph_len: usize,
+    glyph: [u8; 4],
+    glyph_len: u8,
 }
 
 impl Cell {
@@ -22,7 +20,13 @@ impl Cell {
         }
     }
 
-    pub fn is_default(&self) -> bool {
-        self.fg.r < 0 && self.bg.r < 0 && self.glyph[0] == b' ' && self.glyph_len == 1
+    pub fn set_glyph(&mut self, glyph: &str) {
+        let bytes = glyph.as_bytes();
+        self.glyph[..bytes.len()].copy_from_slice(bytes);
+        self.glyph_len = bytes.len() as u8;
+    }
+
+    pub fn glyph(&self) -> &[u8] {
+        &self.glyph[..usize::from(self.glyph_len)]
     }
 }
