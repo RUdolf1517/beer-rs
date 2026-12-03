@@ -32,11 +32,11 @@ New-Item -ItemType Directory -Path $staging -Force | Out-Null
 
 try {
     $releaseUrl = 'https://github.com/RUdolf1517/beer-rs/releases/latest/download'
-    $asset = 'beer-windows-x64.exe'
+    $asset = 'beer-windows-x64-portable.exe'
     $checksums = Join-Path $staging 'checksums.txt'
     $binary = Join-Path $staging 'beer-rs.exe'
 
-    Invoke-WebRequest -UseBasicParsing -TimeoutSec 120 -Uri "$releaseUrl/checksums.txt" -OutFile $checksums
+    Invoke-WebRequest -UseBasicParsing -TimeoutSec 120 -Uri "$releaseUrl/$asset.sha256" -OutFile $checksums
     $pattern = '^([0-9a-fA-F]{64})[ \t]+\*?' + [regex]::Escape($asset) + '$'
     $entries = @(Get-Content -LiteralPath $checksums | ForEach-Object {
         $entry = [regex]::Match($_, $pattern)

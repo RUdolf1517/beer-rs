@@ -88,6 +88,8 @@ jobs:
       - name: Package Windows x86-64
         if: matrix.platform == 'windows'
         shell: bash
+        env:
+          RUSTFLAGS: -C target-feature=+crt-static
         run: |
           rustup target add --toolchain stable x86_64-pc-windows-msvc
           cargo +stable build --release --locked --target x86_64-pc-windows-msvc
@@ -98,7 +100,15 @@ jobs:
           fi
 
           mkdir -p dist
-          cp "$binary" dist/beer-windows-x64.exe
+          cp "$binary" dist/beer-windows-x64-portable.exe
+          cd dist
+          sha256sum beer-windows-x64-portable.exe > beer-windows-x64-portable.exe.sha256
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: beer-rs-${{ matrix.platform }}
+          path: dist/*
+          if-no-files-found: error
 
       - name: Smoke-test Linux installer
         if: matrix.platform == 'linux'
@@ -122,11 +132,6 @@ jobs:
               throw 'The installed beer-rs command is missing or invalid.'
           }
 
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: beer-rs-${{ matrix.platform }}
-          path: dist/*
-          if-no-files-found: error
 
   publish:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
@@ -149,6 +154,6 @@ jobs:
         run: |
           version=${GITHUB_REF_NAME#v}
           sha256sum beer-linux-x86_64.tar.gz "beer-rs_${version}_amd64.deb" \
-            beer-macos-universal.tar.gz beer-windows-x64.exe > checksums.txt
+            beer-macos-universal.tar.gz beer-windows-x64-portable.exe > checksums.txt
           gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes \
             --title "beer-rs $version" ./*
