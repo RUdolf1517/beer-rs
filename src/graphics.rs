@@ -22,11 +22,41 @@ impl Cell {
 
     pub fn set_glyph(&mut self, glyph: &str) {
         let bytes = glyph.as_bytes();
-        self.glyph[..bytes.len()].copy_from_slice(bytes);
-        self.glyph_len = bytes.len() as u8;
+        debug_assert!(
+            bytes.len() <= self.glyph.len(),
+            "a terminal glyph must fit in four UTF-8 bytes"
+        );
+        let length = bytes.len().min(self.glyph.len());
+        self.glyph[..length].copy_from_slice(&bytes[..length]);
+        self.glyph_len = length as u8;
     }
 
     pub fn glyph(&self) -> &[u8] {
         &self.glyph[..usize::from(self.glyph_len)]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stores_single_and_multibyte_glyphs() {
+        let mut cell = Cell::default_cell();
+        assert_eq!(cell.glyph(), b" ");
+
+        cell.set_glyph("°");
+        assert_eq!(cell.glyph(), "°".as_bytes());
+
+        cell.set_glyph("█");
+        assert_eq!(cell.glyph(), "█".as_bytes());
+    }
+
+    #[test]
+    #[cfg(debug_assertions)]
+    #[should_panic(expected = "must fit in four UTF-8 bytes")]
+    fn rejects_oversized_glyphs_in_debug_builds() {
+        let mut cell = Cell::default_cell();
+        cell.set_glyph("12345");
     }
 }

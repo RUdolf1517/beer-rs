@@ -27,6 +27,13 @@ pub struct FrameWriter {
 
 impl FrameWriter {
     pub fn new(closing: &'static [u8]) -> io::Result<Self> {
+        Self::with_writer(io::stdout(), closing)
+    }
+
+    fn with_writer<W: Write + Send + 'static>(
+        writer: W,
+        closing: &'static [u8],
+    ) -> io::Result<Self> {
         let (pending, frames) = mpsc::channel::<OutputRequest>();
         let (replies, completed) = mpsc::channel();
         let (done, finished) = mpsc::channel();
@@ -34,7 +41,7 @@ impl FrameWriter {
         std::thread::Builder::new()
             .name("beer-output".into())
             .spawn(move || {
-                let mut output = io::stdout().lock();
+                let mut output = writer;
                 while let Ok(request) = frames.recv() {
                     let result = output
                         .write_all(&request.buffer)
@@ -130,4 +137,106 @@ fn writer_closed() -> io::Error {
         io::ErrorKind::BrokenPipe,
         "terminal frame writer disconnected",
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{Arc, Mutex};
+    use std::thread;
+    use std::time::Instant;
+
+    use super::*;
+
+    struct ControlledWriter {
+        started: Option<Sender<()>>,
+        release: Receiver<()>,
+        bytes: Arc<Mutex<Vec<u8>>>,
+        blocked: bool,
+    }
+
+    impl Write for ControlledWriter {
+        fn write(&mut self, buffer: &[u8]) -> io::Result<usize> {
+            if !self.blocked {
+                self.blocked = true;
+                if let Some(started) = self.started.take() {
+                    let _ = started.send(());
+                }
+                let _ = self.release.recv();
+            }
+            self.bytes.lock().unwrap().extend_from_slice(buffer);
+            Ok(buffer.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    struct FailingWriter;
+
+    impl Write for FailingWriter {
+        fn write(&mut self, _buffer: &[u8]) -> io::Result<usize> {
+            Err(io::Error::new(io::ErrorKind::BrokenPipe, "closed"))
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn reports_backpressure_until_the_terminal_accepts_the_frame() {
+        let (started, started_rx) = mpsc::channel();
+        let (release, release_rx) = mpsc::channel();
+        let bytes = Arc::new(Mutex::new(Vec::new()));
+        let writer = ControlledWriter {
+            started: Some(started),
+            release: release_rx,
+            bytes: Arc::clone(&bytes),
+            blocked: false,
+        };
+        let mut writer = FrameWriter::with_writer(writer, b"CLOSE").unwrap();
+        let mut renderer = Renderer::new();
+
+        assert!(writer.ready(&mut renderer).unwrap());
+        writer.present(Some(b"frame"), false).unwrap();
+        started_rx.recv_timeout(Duration::from_secs(1)).unwrap();
+        assert!(!writer.ready(&mut renderer).unwrap());
+
+        release.send(()).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(1);
+        while !writer.ready(&mut renderer).unwrap() {
+            assert!(Instant::now() < deadline, "writer never accepted the frame");
+            thread::sleep(Duration::from_millis(5));
+        }
+
+        drop(writer);
+        let output = bytes.lock().unwrap();
+        assert!(output.windows(5).any(|window| window == b"frame"));
+        assert!(output.ends_with(b"CLOSE"));
+    }
+
+    #[test]
+    fn surfaces_terminal_write_errors() {
+        let mut writer = FrameWriter::with_writer(FailingWriter, b"CLOSE").unwrap();
+        let mut renderer = Renderer::new();
+
+        assert!(writer.ready(&mut renderer).unwrap());
+        writer.present(Some(b"frame"), false).unwrap();
+
+        let deadline = Instant::now() + Duration::from_secs(1);
+        loop {
+            match writer.ready(&mut renderer) {
+                Ok(true) => panic!("the failing write was reported as accepted"),
+                Ok(false) => {
+                    assert!(Instant::now() < deadline, "write error was never reported");
+                    thread::sleep(Duration::from_millis(5));
+                }
+                Err(error) => {
+                    assert_eq!(error.kind(), io::ErrorKind::BrokenPipe);
+                    break;
+                }
+            }
+        }
+    }
 }

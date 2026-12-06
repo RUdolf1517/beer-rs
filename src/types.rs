@@ -1,6 +1,14 @@
 // types.rs — Drink profile and simulation types
 
-#![allow(dead_code)]
+const fn channel(value: i16) -> i16 {
+    if value < 0 {
+        0
+    } else if value > 255 {
+        255
+    } else {
+        value
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Color {
@@ -10,17 +18,18 @@ pub struct Color {
 }
 
 impl Color {
-    pub const DEFAULT: Self = Self { r: -1, g: -1, b: -1 };
+    pub const DEFAULT: Self = Self {
+        r: -1,
+        g: -1,
+        b: -1,
+    };
 
     pub const fn new(r: i16, g: i16, b: i16) -> Self {
-        let r = if r < 0 { 0 } else if r > 255 { 255 } else { r };
-        let g = if g < 0 { 0 } else if g > 255 { 255 } else { g };
-        let b = if b < 0 { 0 } else if b > 255 { 255 } else { b };
-        Self { r, g, b }
-    }
-
-    pub const fn black() -> Self {
-        Self::new(0, 0, 0)
+        Self {
+            r: channel(r),
+            g: channel(g),
+            b: channel(b),
+        }
     }
 
     pub fn shade(self, d: i16) -> Self {
@@ -177,6 +186,7 @@ pub const DRINK_KVASS: Drink = Drink {
 pub const DRINKS: &[Drink] = &[DRINK_IRISH, DRINK_GERMAN, DRINK_CZECH, DRINK_KVASS];
 
 // Simulation constants
+pub const OCEAN_TOP: usize = 1;
 pub const MAX_COLS: usize = 512;
 pub const MAX_ROWS: usize = 200;
 pub const MAX_BUBBLES: usize = 240;
@@ -185,19 +195,42 @@ pub const N_SITES: usize = 12;
 
 // Bubble glyphs (8 levels for cava)
 pub const CAVA_BLOCKS: [&str; 9] = [
-    " ",
-    "\u{2581}",
-    "\u{2582}",
-    "\u{2583}",
-    "\u{2584}",
-    "\u{2585}",
-    "\u{2586}",
-    "\u{2587}",
+    " ", "\u{2581}", "\u{2582}", "\u{2583}", "\u{2584}", "\u{2585}", "\u{2586}", "\u{2587}",
     "\u{2588}",
 ];
 
 // Site fractions for bubble spawning
 pub const SITE_FRAC: [f32; N_SITES] = [
-    0.04, 0.11, 0.19, 0.28, 0.37, 0.46,
-    0.54, 0.63, 0.72, 0.81, 0.89, 0.96,
+    0.04, 0.11, 0.19, 0.28, 0.37, 0.46, 0.54, 0.63, 0.72, 0.81, 0.89, 0.96,
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn color_channels_are_clamped() {
+        assert_eq!(
+            Color::new(-10, 300, 42),
+            Color {
+                r: 0,
+                g: 255,
+                b: 42
+            }
+        );
+        assert_eq!(Color::new(0, 0, 0).shade(-10), Color::new(0, 0, 0));
+        assert_eq!(
+            Color::new(250, 250, 250).shade(10),
+            Color::new(255, 255, 255)
+        );
+    }
+
+    #[test]
+    fn color_lerp_moves_between_endpoints() {
+        let black = Color::new(0, 0, 0);
+        let white = Color::new(255, 255, 255);
+        assert_eq!(black.lerp(white, 0.5), Color::new(127, 127, 127));
+        assert_eq!(black.lerp(white, 0.0), black);
+        assert_eq!(black.lerp(white, 1.0), white);
+    }
+}

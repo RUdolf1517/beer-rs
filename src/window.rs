@@ -197,6 +197,22 @@ impl TerminalReports {
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
+    #[test]
+    fn native_windows_do_not_poll_the_terminal_for_position() {
+        let mut reports = TerminalReports::default();
+        reports.update(None, true);
+        assert!(!reports.take_query());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn terminal_position_queries_are_throttled() {
+        let mut reports = TerminalReports::default();
+        assert!(reports.take_query());
+        assert!(!reports.take_query());
+    }
+
     #[test]
     fn rebaselines_when_the_motion_source_changes() {
         let mut history = MotionHistory::default();

@@ -1,2 +1,4 @@
 target/
 .gigacode/
+__pycache__/
+*.pyc

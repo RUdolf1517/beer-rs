@@ -19,6 +19,30 @@ pub struct Drop {
     pub active: bool,
 }
 
+/// A bubble glyph stored in the per-cell bubble map.
+///
+/// Keeping this as a small `Copy` enum avoids allocating a `&'static str`
+/// for every terminal cell.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum BubbleKind {
+    #[default]
+    None,
+    Tiny,
+    Small,
+    Large,
+}
+
+impl BubbleKind {
+    pub const fn glyph(self) -> &'static str {
+        match self {
+            Self::None => " ",
+            Self::Tiny => "·",
+            Self::Small => "°",
+            Self::Large => "o",
+        }
+    }
+}
+
 pub struct FluidState {
     pub fluid_h: [f32; crate::types::MAX_COLS],
     pub fluid_u: [f32; crate::types::MAX_COLS + 1],
@@ -27,7 +51,7 @@ pub struct FluidState {
     pub ftop: [f32; crate::types::MAX_COLS],
     pub bubbles: [Bubble; crate::types::MAX_BUBBLES],
     pub drops: [Drop; crate::types::MAX_DROPS],
-    pub bubmap: Vec<[&'static str; crate::types::MAX_COLS]>,
+    pub bubmap: Vec<[BubbleKind; crate::types::MAX_COLS]>,
 }
 
 impl FluidState {
@@ -40,36 +64,29 @@ impl FluidState {
             ftop: [0.0; crate::types::MAX_COLS],
             bubbles: core::array::from_fn(|_| Bubble::default()),
             drops: core::array::from_fn(|_| Drop::default()),
-            bubmap: vec![[""; crate::types::MAX_COLS]; crate::types::MAX_ROWS],
+            bubmap: vec![[BubbleKind::None; crate::types::MAX_COLS]; crate::types::MAX_ROWS],
         }
     }
 
     pub fn reset(&mut self, foam_val: f32) {
         self.fluid_h = [0.0; crate::types::MAX_COLS];
         self.fluid_u = [0.0; crate::types::MAX_COLS + 1];
-        for i in 0..crate::types::MAX_COLS {
-            self.foam_col[i] = foam_val;
-        }
-        for i in 0..crate::types::MAX_BUBBLES {
-            self.bubbles[i].active = false;
-        }
-        for i in 0..crate::types::MAX_DROPS {
-            self.drops[i].active = false;
-        }
-        self.bubmap.fill([""; crate::types::MAX_COLS]);
+        self.foam_col.fill(foam_val);
+        self.bubbles.fill(Bubble::default());
+        self.drops.fill(Drop::default());
+        self.bubmap.fill([BubbleKind::None; crate::types::MAX_COLS]);
     }
 
     pub fn spawn_drop(&mut self, x: f32, y: f32, vx: f32, vy: f32, is_foam: bool) {
-        for i in 0..crate::types::MAX_DROPS {
-            if !self.drops[i].active {
-                self.drops[i].active = true;
-                self.drops[i].x = x;
-                self.drops[i].y = y;
-                self.drops[i].vx = vx;
-                self.drops[i].vy = vy;
-                self.drops[i].is_foam = is_foam;
-                return;
-            }
+        if let Some(drop) = self.drops.iter_mut().find(|drop| !drop.active) {
+            *drop = Drop {
+                x,
+                y,
+                vx,
+                vy,
+                is_foam,
+                active: true,
+            };
         }
     }
 }
