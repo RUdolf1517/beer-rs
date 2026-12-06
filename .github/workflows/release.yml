@@ -2,11 +2,15 @@ name: Build and release
 
 on:
   push:
-    branches: [main, "codex/**"]
+    branches: [main]
     tags: ["v[0-9]*"]
   pull_request:
     branches: [main]
   workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -33,6 +37,13 @@ jobs:
         run: |
           rustup toolchain install stable --profile minimal
           cargo +stable test --locked
+
+      - name: Check formatting and lints
+        if: matrix.platform == 'linux'
+        run: |
+          rustup component add --toolchain stable rustfmt clippy
+          cargo +stable fmt --check
+          cargo +stable clippy --locked --all-targets -- -D warnings
 
       - name: Package Linux x86-64
         if: matrix.platform == 'linux'
@@ -64,6 +75,7 @@ jobs:
           Description: Terminal beer simulator with fluid physics and window tracking
           CONTROL
           dpkg-deb --root-owner-group --build deb "dist/beer-rs_${version}_amd64.deb"
+          (cd dist && sha256sum beer-linux-x86_64.tar.gz "beer-rs_${version}_amd64.deb" > checksums.txt)
 
       - name: Package macOS universal
         if: matrix.platform == 'macos'
@@ -115,27 +127,77 @@ jobs:
         shell: bash
         run: |
           test_home=$(mktemp -d)
-          trap 'rm -rf "$test_home"' EXIT
-          HOME="$test_home" sh scripts/install.sh
+          python3 -m http.server 8765 --bind 127.0.0.1 --directory dist >/dev/null 2>&1 &
+          server_pid=$!
+          trap 'kill "$server_pid" 2>/dev/null || true; rm -rf -- "$test_home"' EXIT
+          server_ready=false
+          for _ in $(seq 1 50); do
+            if curl --noproxy '*' -fsS http://127.0.0.1:8765/checksums.txt >/dev/null 2>&1; then
+              server_ready=true
+              break
+            fi
+            sleep 0.1
+          done
+          [ "$server_ready" = true ] || { echo 'local installer server did not start' >&2; exit 1; }
+          HOME="$test_home" BEER_RS_BASE_URL=http://127.0.0.1:8765 sh scripts/install.sh
           "$test_home/.local/bin/beer-rs" --version
 
       - name: Smoke-test Windows installer and update
         if: matrix.platform == 'windows'
         shell: powershell
         run: |
-          $env:LOCALAPPDATA = Join-Path $env:RUNNER_TEMP 'beer-rs-installer'
-          $installer = [ScriptBlock]::Create((Get-Content -LiteralPath 'scripts/install.ps1' -Raw))
-          & $installer
-          & $installer
-          $version = beer-rs --version
-          if ($LASTEXITCODE -ne 0 -or $version -notmatch '^beer-rs \S+$') {
-              throw 'The installed beer-rs command is missing or invalid.'
+          $server = Start-Job -ScriptBlock {
+              param($Directory)
+              Set-Location -LiteralPath $Directory
+              python -m http.server 8765 --bind 127.0.0.1
+          } -ArgumentList (Join-Path $PWD 'dist')
+          try {
+              $serverReady = $false
+              for ($attempt = 0; $attempt -lt 50; $attempt++) {
+                  try {
+                      Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:8765/beer-windows-x64-portable.exe.sha256' | Out-Null
+                      $serverReady = $true
+                      break
+                  } catch {
+                      Start-Sleep -Milliseconds 100
+                  }
+              }
+              if (-not $serverReady) {
+                  throw 'Local installer server did not start.'
+              }
+              $env:LOCALAPPDATA = Join-Path $env:RUNNER_TEMP 'beer-rs-installer'
+              $env:BEER_RS_BASE_URL = 'http://127.0.0.1:8765'
+              $installer = [ScriptBlock]::Create((Get-Content -LiteralPath 'scripts/install.ps1' -Raw))
+              & $installer
+              & $installer
+              $version = beer-rs --version
+              if ($LASTEXITCODE -ne 0 -or $version -notmatch '^beer-rs \S+$') {
+                  throw 'The installed beer-rs command is missing or invalid.'
+              }
+          } finally {
+              Stop-Job $server
+              Remove-Job $server
           }
 
 
+  audit:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      checks: write
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: rustsec/audit-check@69366f33c96575abad1ee0dba8212993eecbe998 # v2.0.0
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+
   publish:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    needs: build
+    needs: [build, audit]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -155,5 +217,9 @@ jobs:
           version=${GITHUB_REF_NAME#v}
           sha256sum beer-linux-x86_64.tar.gz "beer-rs_${version}_amd64.deb" \
             beer-macos-universal.tar.gz beer-windows-x64-portable.exe > checksums.txt
-          gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes \
-            --title "beer-rs $version" ./*
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" ./* --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes \
+              --title "beer-rs $version" ./*
+          fi

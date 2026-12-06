@@ -125,10 +125,7 @@ impl Backend {
         }
         let cursor = (cursor.x, cursor.y);
 
-        let within_window = rect.left <= cursor.0
-            && cursor.0 < rect.right
-            && rect.top <= cursor.1
-            && cursor.1 < rect.bottom;
+        let within_window = within(&rect, cursor);
         if wants_drag && !immovable && (self.drag.is_some() || within_window) {
             let origin = (rect.left, rect.top);
             let drag = self.drag.get_or_insert(Drag {
@@ -188,6 +185,10 @@ fn held(key: VIRTUAL_KEY) -> bool {
     unsafe { GetAsyncKeyState(i32::from(key)) < 0 }
 }
 
+fn within(rect: &RECT, cursor: Point) -> bool {
+    rect.left <= cursor.0 && cursor.0 < rect.right && rect.top <= cursor.1 && cursor.1 < rect.bottom
+}
+
 fn foreground_root() -> HWND {
     let foreground = unsafe { GetForegroundWindow() };
     if foreground.is_null() {
@@ -216,4 +217,24 @@ fn fullscreen_or_maximized(window: HWND, rect: &RECT) -> bool {
         && rect.top <= info.rcMonitor.top
         && rect.right >= info.rcMonitor.right
         && rect.bottom >= info.rcMonitor.bottom
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cursor_bounds_are_half_open() {
+        let rect = RECT {
+            left: 10,
+            top: 20,
+            right: 110,
+            bottom: 220,
+        };
+        assert!(within(&rect, (10, 20)));
+        assert!(within(&rect, (109, 219)));
+        assert!(!within(&rect, (9, 20)));
+        assert!(!within(&rect, (110, 20)));
+        assert!(!within(&rect, (10, 220)));
+    }
 }

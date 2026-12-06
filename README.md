@@ -2,6 +2,8 @@
 
 Pour a pint in your terminal. Pick one of four drinks and watch the liquid, foam, and bubbles respond as you drink, refill, or shake the glass. beer-rs is a Rust port of [ewasion137/beer](https://github.com/ewasion137/beer), inspired by iBeer.
 
+![beer-rs pouring an Irish stout in a 100x30 terminal](docs/screenshot.svg)
+
 ## Install
 
 ### Linux x86-64
@@ -40,7 +42,7 @@ The tap installs `beer-rs` alongside the original `beer` command.
 
 ### Build from source
 
-Use a recent stable Rust toolchain from [rustup](https://rustup.rs/).
+Use Rust 1.80 or newer from [rustup](https://rustup.rs/).
 
 ```sh
 git clone https://github.com/RUdolf1517/beer-rs.git
@@ -66,10 +68,26 @@ A terminal with UTF-8 and 24-bit color displays the full gradients, textured foa
 
 - **Linux** uses compositor IPC to track and move floating windows on Hyprland, Sway, and i3.
 - **Windows** tracks the terminal window through Win32. Right-drag or Alt+left-drag can move a windowed terminal.
-- **macOS and other Unix desktops** can drive the simulation from window movement when the terminal reports its position. Mouse shaking and arrow keys work without position reports.
+- **macOS and other Unix desktops** can drive the simulation from window movement when the terminal reports its position. beer-rs does not request Accessibility permissions to move windows there. Mouse shaking and arrow keys work without position reports.
 
 ## Development
 
-Run `cargo test --locked` to check the renderer, controls, simulation, and Unix window protocols. GitHub Actions also builds packages on Linux, macOS, and Windows. To publish a new release, update the version in `Cargo.toml` and `Cargo.lock`, then push the matching `vMAJOR.MINOR.PATCH` tag. The workflow verifies the version before creating the release.
+Run `cargo test --locked` to check the renderer, controls, simulation, Unix window protocols, and the PTY startup path. Before sending changes, run:
+
+```sh
+cargo fmt --check
+cargo clippy --locked --all-targets -- -D warnings
+```
+
+The README screenshot is generated from a live 100x30 PTY session:
+
+```sh
+cargo build --release --locked
+python3 scripts/screenshot.py --width 100 --height 30 --keys 1
+```
+
+Both installers honour `BEER_RS_BASE_URL`, which lets CI exercise them against the artifacts from the current build instead of the last published release.
+
+GitHub Actions also builds packages on Linux, macOS, and Windows. To publish a new release, update the version in `Cargo.toml` and `Cargo.lock`, then push the matching `vMAJOR.MINOR.PATCH` tag. The workflow verifies the version before creating the release.
 
 The original C source is kept in [`legacy/`](legacy/). beer-rs is licensed under [GPL-3.0-or-later](LICENSE).

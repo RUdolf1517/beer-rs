@@ -31,7 +31,11 @@ $staging = Join-Path $installDir ('.install-' + [Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $staging -Force | Out-Null
 
 try {
-    $releaseUrl = 'https://github.com/RUdolf1517/beer-rs/releases/latest/download'
+    $releaseUrl = if ($env:BEER_RS_BASE_URL) {
+        $env:BEER_RS_BASE_URL.TrimEnd('/')
+    } else {
+        'https://github.com/RUdolf1517/beer-rs/releases/latest/download'
+    }
     $asset = 'beer-windows-x64-portable.exe'
     $checksums = Join-Path $staging 'checksums.txt'
     $binary = Join-Path $staging 'beer-rs.exe'

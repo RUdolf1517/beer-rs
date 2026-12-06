@@ -326,4 +326,25 @@ mod tests {
         input.expire_sequence(now + InputHandler::ESCAPE_WAIT);
         assert_eq!(input.commands, [Command::Quit]);
     }
+
+    #[test]
+    fn arbitrary_terminal_bytes_stay_bounded() {
+        let mut input = InputHandler::default();
+        let now = Instant::now();
+        let mut state = 0x1234_5678_u32;
+        for step in 0..10_000 {
+            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            input.feed(&[(state >> 24) as u8], now + Duration::from_micros(step));
+            assert!(input.sequence.len() <= 64);
+            input.commands.clear();
+        }
+    }
+
+    #[test]
+    fn coordinate_fields_must_be_complete() {
+        assert_eq!(numbers(b"1;2;3"), Some((1, 2, 3)));
+        assert_eq!(numbers(b"1;2;3;4"), None);
+        assert_eq!(numbers(b"1;2"), None);
+        assert_eq!(numbers(b""), None);
+    }
 }

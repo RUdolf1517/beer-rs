@@ -1,10 +1,10 @@
 // renderer.rs — Renders simulation state to terminal cells
 
 use crate::graphics::Cell;
+use crate::physics::BubbleKind;
 use crate::simulation::Simulation;
 use crate::types::*;
 
-const OCEAN_TOP: usize = 1;
 const BUFFER_SIZE: usize = 16 * 1024;
 
 pub struct Renderer {
@@ -53,7 +53,7 @@ impl Renderer {
         let ocean_top = OCEAN_TOP;
         let inner_h = (rows - ocean_top) as f32;
 
-        for row in self.grid.chunks_exact_mut(MAX_COLS).take(rows) {
+        for row in self.grid.chunks_mut(MAX_COLS).take(rows) {
             row[..cols].fill(Cell::default_cell());
         }
         self.render_header(dr, sim.level, cols);
@@ -69,28 +69,24 @@ impl Renderer {
             }
             let dx = d.x as usize;
             let dy = d.y as usize;
-            if dy >= ocean_top && dy < rows && dx < n {
-                if (dy as f32) < sim.fluid.ftop[dx] {
-                    let dc = if d.is_foam {
-                        dr.foam_drop_col
+            if dy >= ocean_top && dy < rows && dx < n && (dy as f32) < sim.fluid.ftop[dx] {
+                let dc = if d.is_foam {
+                    dr.foam_drop_col
+                } else {
+                    dr.drop_col
+                };
+                let dg = if d.is_foam {
+                    if d.vy.abs() > 0.35 {
+                        "\u{00b0}"
                     } else {
-                        dr.drop_col
-                    };
-                    let dg = if d.is_foam {
-                        if d.vy.abs() > 0.35 {
-                            "\u{00b0}"
-                        } else {
-                            "\u{00b7}"
-                        }
-                    } else {
-                        if d.vy.abs() > 0.45 {
-                            "o"
-                        } else {
-                            "\u{2022}"
-                        }
-                    };
-                    self.set_cell(dx, dy, dc, Color::DEFAULT, dg, cols);
-                }
+                        "\u{00b7}"
+                    }
+                } else if d.vy.abs() > 0.45 {
+                    "o"
+                } else {
+                    "\u{2022}"
+                };
+                self.set_cell(dx, dy, dc, Color::DEFAULT, dg, cols);
             }
         }
 
@@ -260,15 +256,15 @@ impl Renderer {
         cols: usize,
     ) {
         let bubble = sim.fluid.bubmap[y][x];
-        let (ink, glyph) = if bubble.is_empty() {
+        let (ink, glyph) = if bubble == BubbleKind::None {
             (Color::DEFAULT, " ")
         } else {
             let glint = match bubble {
-                "o" => 0.40,
-                "°" => 0.25,
+                BubbleKind::Large => 0.40,
+                BubbleKind::Small => 0.25,
                 _ => 0.10,
             };
-            (drink.bubble_col.lerp(drink.foam_hi, glint), bubble)
+            (drink.bubble_col.lerp(drink.foam_hi, glint), bubble.glyph())
         };
         self.set_cell(x, y, ink, beer, glyph, cols);
     }
@@ -289,7 +285,7 @@ impl Renderer {
         h ^ (h >> 13)
     }
 
-    pub fn to_bytes(&mut self, cols: usize, rows: usize, full_redraw: bool) -> &[u8] {
+    pub fn encode(&mut self, cols: usize, rows: usize, full_redraw: bool) -> &[u8] {
         self.buf.clear();
         if full_redraw {
             self.buf.extend_from_slice(b"\x1b[2J");
@@ -384,16 +380,16 @@ mod tests {
         let mut renderer = Renderer::new();
         let gray = Color::new(100, 100, 100);
         renderer.set_cell(0, 0, gray, gray, "A", 2);
-        let full = renderer.to_bytes(2, 1, true);
+        let full = renderer.encode(2, 1, true);
         assert!(full.starts_with(b"\x1b[2J"));
         assert!(!full.contains(&0));
-        assert!(!renderer.to_bytes(2, 1, false).is_empty());
+        assert!(!renderer.encode(2, 1, false).is_empty());
         renderer.frame_presented();
         renderer.set_cell(0, 0, gray, gray, "A", 2);
-        assert!(renderer.to_bytes(2, 1, false).is_empty());
+        assert!(renderer.encode(2, 1, false).is_empty());
         renderer.set_cell(0, 0, gray, gray, "B", 2);
-        assert!(renderer.to_bytes(2, 1, false).contains(&b'B'));
-        let full = renderer.to_bytes(2, 1, true);
+        assert!(renderer.encode(2, 1, false).contains(&b'B'));
+        let full = renderer.encode(2, 1, true);
         assert!(full.starts_with(b"\x1b[2J"));
         assert!(!full.contains(&0));
     }

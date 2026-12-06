@@ -207,7 +207,7 @@ fn main() -> io::Result<()> {
         }
 
         renderer.render(&sim, cols, rows);
-        let frame = renderer.to_bytes(cols, rows, need_full);
+        let frame = renderer.encode(cols, rows, need_full);
         output.present(Some(frame), window.take_position_query())?;
         need_full = false;
     }

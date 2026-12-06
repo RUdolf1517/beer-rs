@@ -22,7 +22,8 @@ main() {
     trap 'rm -rf -- "$staging"' EXIT
     trap 'exit 1' HUP INT TERM
 
-    release_url=https://github.com/RUdolf1517/beer-rs/releases/latest/download
+    release_url=${BEER_RS_BASE_URL:-https://github.com/RUdolf1517/beer-rs/releases/latest/download}
+    release_url=${release_url%/}
     asset=beer-linux-x86_64.tar.gz
     curl -fsSL --retry 2 --connect-timeout 10 --max-time 120 "$release_url/checksums.txt" -o "$staging/checksums.txt"
     checksum=$(awk -v asset="$asset" '
